@@ -236,3 +236,34 @@ async def test_disable_thinking_handles_null_and_preserves_other_template_fields
             await client.chat_completion(model="test", messages=[], extra_body={"chat_template_kwargs": kwargs})
             body = json.loads(send.call_args.args[1])
             assert body["chat_template_kwargs"] == {**(kwargs or {}), "enable_thinking": False}
+
+
+def test_optional_engine_groups_require_stable_complete_counters():
+    import pytest
+
+    from starport_eval.xengine import APC, GAUGES, REQUIRED, SPEC, delta, parse_metrics
+
+    def sample(keys):
+        return parse_metrics("\n".join(f"xengine:{key} 0" for key in REQUIRED + GAUGES + keys))
+
+    for group in ((), SPEC, APC, SPEC + APC):
+        before = sample(group)
+        diff = delta(before, dict(before, step_duration_seconds_total=1))
+        assert set(diff) == set(REQUIRED + group) | {"kv_before", "kv_after"}
+    for group in (SPEC, APC):
+        with pytest.raises(ValueError, match="partial"):
+            sample(group[:-1])
+        with pytest.raises(ValueError, match="changed"):
+            delta(sample(group), sample(()))
+
+
+def test_observe_pages_and_cursor_gaps(monkeypatch):
+    import pytest
+
+    from starport_eval import gates
+
+    pages = iter([[{"id": n} for n in range(1, 10001)], [{"id": 10001}], [{"id": 9}]])
+    monkeypatch.setattr(gates, "_observe_page", lambda *_: next(pages))
+    assert len(gates.query_starport_observe(Path(), Path())) == 10001
+    with pytest.raises(ValueError, match="cursor"):
+        gates.query_starport_observe(Path(), Path(), after=7)

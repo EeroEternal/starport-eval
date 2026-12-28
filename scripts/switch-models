@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+if [[ $# != 6 ]]; then
+    echo 'Usage: switch-models HTTPS_BASE_V1 CA_FILE KEY_FILE MODEL_A MODEL_B NEW_DIR' >&2
+    exit 2
+fi
+base=${1%/}
+ca=$2
+key=$3
+models=("$4" "$5")
+dir=$6
+[[ $base == https://* && $4 != "$5" && -s $key ]]
+mkdir -- "$dir"
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+request() {
+    printf 'Authorization: Bearer %s\n' "$(cat "$key")" |
+        curl --noproxy '*' --cacert "$ca" -sS --max-time 180 -H @- -H 'Content-Type: application/json' "$@"
+}
+request "$base/models" | jq -e --arg a "$4" --arg b "$5" '[.data[].id] | index($a)!=null and index($b)!=null' >/dev/null
+probe() {
+    local id=$1 model=$2 stream=$3 style=$4 response="$tmp/$1" body stats status seconds
+    body=$(jq -nc --arg model "$model" --argjson stream "$stream" --arg style "$style" --arg id "$id" '
+       ("Trial "+$id+". Compute 17+25. Reply with digits only.") as $q |
+       {model:$model,stream:$stream,temperature:0,max_tokens:256,messages:[{role:"user",
+         content:(if $style=="text" then $q else [{type:"text",text:$q}] end)}]}')
+    stats=$(request --data "$body" -o "$response" -w '%{http_code} %{time_total}' "$base/chat/completions")
+    read -r status seconds <<<"$stats"
+    if [[ $status == 200 ]]; then
+        if [[ $stream == true ]]; then
+            sed -n 's/^data: *//p' "$response" | tr -d '\r' | jq -Rsc '
+              split("\n")|map(select(length>0)) as $lines |
+              ($lines|map(select(.!="[DONE]")|fromjson)) as $chunks |
+              {done:($lines[-1]=="[DONE]"),models:([$chunks[].model|select(.!=null)]|unique),
+               answer:([$chunks[].choices[0].delta.content//""]|join("")),
+               finish:([$chunks[].choices[0].finish_reason|select(.!=null)]|last),
+               usage:([$chunks[].usage|select(.!=null)]|last)}' > "$response.summary"
+        else
+            jq -c '{models:[.model],answer:.choices[0].message.content,done:true,
+               finish:.choices[0].finish_reason,usage:.usage}' "$response" > "$response.summary"
+        fi
+    else
+        echo '{}' > "$response.summary"
+    fi
+    jq -ce --arg id "$id" --arg model "$model" --arg style "$style" --argjson stream "$stream" \
+      --argjson status "$status" --argjson elapsed "$seconds" '
+      {id:$id,model:$model,style:$style,stream:$stream,status:$status,seconds:$elapsed,
+       identity:(.models==[$model]),exact:(((.answer//"")|gsub("^\\s+|\\s+$";""))=="42"),
+       done:(.done==true and .finish=="stop"),prompt:.usage.prompt_tokens,completion:.usage.completion_tokens}' \
+      "$response.summary" > "$dir/$id.json"
+}
+for style in text multipart; do
+    for stream in false true; do
+        for round in 1 2 3; do
+            pids=()
+            for i in 0 1; do
+                probe "$style-$stream-$round-$i" "${models[$i]}" "$stream" "$style" &
+                pids+=("$!")
+            done
+            for pid in "${pids[@]}"; do wait "$pid"; done
+        done
+    done
+done
+jq -se 'length==24 and all(.[];.status==200 and .identity and .exact and .done and (.prompt|type=="number" and .>0) and (.completion|type=="number" and .>0))' "$dir"/*.json

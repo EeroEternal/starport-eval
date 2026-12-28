@@ -130,3 +130,57 @@ With an AgentX observation audit, token parity compares HTTP 200 totals.
 Non-200 tokens are reported separately and any audited non-200 response
 still fails reliability. For multi-replica telemetry, unchanged counters
 produce an explicit `{"idle": true}` entry. A fully idle point fails collection.
+
+### Compatibility and resource experiments
+
+Run `scripts/switch-models HTTPS_BASE_V1 CA_FILE KEY_FILE MODEL_A MODEL_B NEW_DIR`
+against a dedicated two-model gateway. The script sends 24 arithmetic probes,
+pairing the two models concurrently for each text or multipart and JSON or SSE
+combination. It checks model identity, exact digits, completion, and usage.
+The output directory contains summaries without generated text or credentials.
+
+Use `scripts/sample-engine NEW_DIR GPU_INDICES LOOPBACK_PORTS COMMAND [ARG...]`
+to wrap one isolated AgentX sweep. Both index and port lists use commas.
+Supply the ports in the same order as the receipt. This requires Bash, jq,
+curl, NVIDIA SMI and loopback access to XEngine metrics and admin step stats.
+Use dedicated devices with no unrelated work. The wrapper samples memory at
+200 ms intervals and KV and queue gauges about five times per second. It takes
+step counters before and after the command. The measured maxima are samples
+over the complete sweep. They do not capture every allocation. Pass NEW_DIR
+as the optional final argument of Evolith's starport-wave for interval checks.
+Keep raw sample directories private.
+
+Entire speculative decoding or APC metric groups may be absent when disabled.
+A partial group or change in capabilities during a point fails collection.
+AgentX reports request counts by replica per point after successful observation
+reconciliation. The reader expects ordered, contiguous observations from an
+isolated database and stops at a budget of 100 full pages.
+
+### Mixed traffic and restart checks
+
+Run `scripts/mixed-agentx HTTPS_BASE_V1 CA_FILE KEY_FILE BIN GATEWAY_DIR NEW_DIR MODEL MODEL [...]`
+with the installed `starport-eval` command on PATH. It runs two quick session
+lanes per model concurrently, eight sessions per lane. Set SEED for repeated
+runs. The wrapper reconciles the isolated gateway window by model, with an
+upper bound of one observation page per trial. The individual clients do
+not audit each other’s traffic. Each rate is per model over its own interval,
+so do not add the rates to infer concurrent throughput.
+
+For an isolated, single-replica gateway before rollout, run
+`scripts/prime-replica HTTPS_BASE_V1 CA_FILE KEY_FILE BIN GATEWAY_DIR MODEL PROFILE VALIDATION_P95_MS NEW_DIR`.
+It executes one synthetic session and checks a second session with a new seed.
+Both sessions must complete on the same replica with token parity. This
+consumes real GPU time and metered usage. Keep the gateway account separate
+from user billing. The result is a smoke check, never deployment approval.
+The script does not add the replica to a production pool or change readiness.
+
+To replay reconciliation without sending traffic, run
+`scripts/mixed-audit RUN_DIR START_CURSOR MODEL_COUNT`. The starting cursor
+is saved in `start.cursor`. The report separates request failures from token
+mismatches. The runner rejects either condition. Run the synthetic audit
+checks with `bash tests/test_mixed_audit.sh`.
+
+The observation stream starts after a backend reservation. A request refused
+before routing can have a client status without an observation. Keep these
+windows failed and compare the captured status counts against the row count.
+Do not infer token loss or billable usage from a row-count gap alone.

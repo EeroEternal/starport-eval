@@ -68,6 +68,7 @@ class ChatTurnResult:
     cached_tokens: int | None = None
     cached_tokens_reported: bool = False
     ttft_ms: float | None = None
+    first_tool_ms: float | None = None
     tpot_ms: float | None = None
     itl_ms: list[float] = field(default_factory=list)
     interactivity_tok_s: float | None = None
@@ -90,8 +91,10 @@ class StarportClient:
         insecure: bool = False,
         timeout_s: float = 300.0,
         max_connections: int = 128,
+        disable_thinking: bool = False,
     ) -> None:
         self.base_url = normalize_api_base(base_url)
+        self.disable_thinking = disable_thinking
         self.api_key = api_key
         self.ca_file = ca_file
         self.insecure = insecure
@@ -173,6 +176,8 @@ class StarportClient:
             payload["stream_options"] = {"include_usage": True}
         if extra_body:
             payload.update(extra_body)
+        if self.disable_thinking:
+            payload["chat_template_kwargs"] = {**(payload.get("chat_template_kwargs") or {}), "enable_thinking": False}
 
         raw_body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         request_bytes = len(raw_body)
@@ -280,6 +285,7 @@ class StarportClient:
         content_parts: list[str] = []
         reasoning_parts: list[str] = []
         tc_acc: dict[int, dict[str, str]] = {}
+        first_tool_ms: float | None = None
         finish_reason: str | None = None
         model_returned: str | None = None
         prompt_tokens: int | None = None
@@ -383,6 +389,8 @@ class StarportClient:
                             if tc.get("id"):
                                 slot["id"] = str(tc["id"])
                             fn = tc.get("function") or {}
+                            if first_tool_ms is None and (fn.get("name") or fn.get("arguments")):
+                                first_tool_ms = (time.perf_counter() - t0) * 1000.0
                             if fn.get("name"):
                                 slot["name"] += str(fn["name"])
                                 has_token = True
@@ -455,6 +463,7 @@ class StarportClient:
             cached_tokens=cached_tokens,
             cached_tokens_reported=cached_reported,
             ttft_ms=ttft_ms,
+            first_tool_ms=first_tool_ms,
             tpot_ms=tpot_ms,
             itl_ms=itl_ms,
             interactivity_tok_s=interactivity_tok_s,

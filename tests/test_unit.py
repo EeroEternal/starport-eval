@@ -139,3 +139,100 @@ def test_scorecard_and_compare() -> None:
     md = render_comparison_markdown(diff)
     assert "starport" in md and "xengine" in md
     assert diff["agentx_deltas"][0]["warm_ttft_p50_delta_ms"] == 0.0
+
+
+def test_observe_rejects_mismatched_usage_and_extra_rows() -> None:
+    from starport_eval.gates import summarize_observe_rows
+
+    row = {"id": 1, "schema": "starport.v1", "status": 200, "prompt": 11, "completion": 3}
+    assert summarize_observe_rows([row], 1, 11, 3)["parity_ok"]
+    assert not summarize_observe_rows([row], 1, 10, 3)["parity_ok"]
+    assert not summarize_observe_rows([row], 1, 11, 4)["parity_ok"]
+    assert not summarize_observe_rows([row, row], 1, 22, 6)["parity_ok"]
+    assert not summarize_observe_rows([{**row, "status": 503}], 1, 11, 3)["parity_ok"]
+    failed = {**row, "id": 2, "status": 499}
+    audit = summarize_observe_rows([row, failed], 2, 11, 3, expected_status_200=1)
+    assert audit["parity_ok"]
+    assert (audit["non_200_prompt_tokens"], audit["non_200_completion_tokens"]) == (11, 3)
+    assert not summarize_observe_rows([row, failed], 2, 22, 6, expected_status_200=1)["parity_ok"]
+    assert not summarize_observe_rows([row], 1, 11, 3, expected_status_200=0)["parity_ok"]
+
+
+async def test_warm_recall_does_not_inject_a_missing_answer() -> None:
+    import re
+    from unittest.mock import AsyncMock
+
+    from starport_eval.client import ChatTurnResult, StarportClient
+    from starport_eval.gates import run_gate_suite
+
+    client = AsyncMock(spec=StarportClient)
+    client.list_models.return_value = (200, {"data": [{"id": "test", "owned_by": "starport"}]}, None)
+    client.chat_completion.side_effect = [
+        ChatTurnResult(
+            status_code=200, ok=True, stream=True, model_requested="test", model_returned="test",
+            content=answer, reasoning_content="", done_seen=True, ttft_ms=1.0,
+            prompt_tokens=500, completion_tokens=2, cached_tokens=200,
+        )
+        for answer in ["42", "42", "", ""]
+    ]
+    result = await run_gate_suite(client, model="test", require_auth=False, check_tool_calls=False)
+    cold, warm = [call.kwargs["messages"] for call in client.chat_completion.await_args_list[-2:]]
+    needle = re.search(r"STARPORT-PASSKEY-[A-F0-9]+", cold[1]["content"])
+    assert needle
+    assert [m["role"] for m in warm] == ["system", "user"]
+    assert warm[1]["content"].count(needle.group()) == 1
+    assert not result.passed
+
+
+def test_xengine_metrics_boundaries():
+    import pytest
+
+    from starport_eval.xengine import COUNTERS, GAUGES, delta, parse_metrics
+
+    body = "\n".join(f"xengine:{name} 0" for name in COUNTERS + GAUGES)
+    before = parse_metrics(body + '\nxengine:request_outcomes_total{model="private"} 12')
+    assert delta(before, before) == {"idle": True}
+    after = dict(before, step_duration_seconds_total=2, kv_cache_usage_perc=0.3)
+    assert delta(before, after) == {**dict.fromkeys(COUNTERS, 0), "step_duration_seconds_total": 2,
+                                   "kv_before": 0, "kv_after": 0.3}
+    for invalid in ("", body + "\n" + body, body.replace("running 0", "running 1"),
+                    body.replace("hits_total 0", "hits_total NaN")):
+        with pytest.raises(ValueError):
+            parse_metrics(invalid)
+    with pytest.raises(ValueError):
+        delta(after, before)
+    with pytest.raises(ValueError):
+        delta(before, dict(after, spec_decode_num_accepted_tokens_total=1))
+
+
+def test_drained_snapshot_retries_only_busy(monkeypatch):
+    import pytest
+
+    from starport_eval import xengine
+
+    replies = iter([xengine.BusyEngine(), {"idle": 1}, ValueError()])
+
+    def sample(port):
+        reply = next(replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(xengine, "snapshot", sample)
+    assert xengine.drained_snapshot(1) == {"idle": 1}
+    with pytest.raises(ValueError):
+        xengine.drained_snapshot(1)
+
+
+async def test_disable_thinking_handles_null_and_preserves_other_template_fields(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from starport_eval.client import StarportClient
+
+    async with StarportClient("https://example.org", disable_thinking=True) as client:
+        send = AsyncMock()
+        monkeypatch.setattr(client, "_chat_stream", send)
+        for kwargs in (None, {"other": 42, "enable_thinking": True}):
+            await client.chat_completion(model="test", messages=[], extra_body={"chat_template_kwargs": kwargs})
+            body = json.loads(send.call_args.args[1])
+            assert body["chat_template_kwargs"] == {**(kwargs or {}), "enable_thinking": False}

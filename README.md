@@ -189,3 +189,27 @@ The observation stream starts after a backend reservation. A request refused
 before routing can have a client status without an observation. Keep these
 windows failed and compare the captured status counts against the row count.
 Do not infer token loss or billable usage from a row-count gap alone.
+
+### Paired AgentX sweeps
+
+Run `scripts/paired-agentx NEW_DIR 11,12 16,18,20 ./driver settings.json`.
+Supply an executable that receives `ARM SEED LANES_CSV RECEIPT_PATH`, selects
+the corresponding isolated gateway and writes one AgentX JSON receipt there.
+It should exit nonzero on failure. Seeds must be distinct. Both arm order
+and lane order reverse on alternate seeds. The runner checks matching targets,
+profiles, session counts, requested seeds, lanes and metering parity. A failure
+leaves the partial directory in place. Use a fresh directory to repeat.
+
+Optional settings describe **externally provisioned** identical replicas.
+They label the experiment and do not configure or verify the server.
+
+```json
+{"steps":[4096,6144,8192],
+ "control":{"step":8192,"draft":3,"pressure":false},
+ "candidate":{"step":8192,"draft":3,"pressure":true}}
+```
+
+Archive the exact receipt bytes with their engine samples via Evolith
+`scripts/starport-wave`. After `complete` appears, pass the generated
+`campaign.json` to `scripts/starport-next`. Completion means the pair ran,
+not that it met performance or quality requirements.

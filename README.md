@@ -128,7 +128,12 @@ memory and summed step durations across replicas are not elapsed time.
 
 With an AgentX observation audit, token parity compares HTTP 200 totals.
 Non-200 tokens are reported separately and any audited non-200 response
-still fails reliability. For multi-replica telemetry, unchanged counters
+still fails reliability. A pre-routing rejection can leave no observation.
+The audit reports the row gap as `unobserved` and checks successful usage
+separately. Missing rows prevent per-point replica attribution and fail
+reliability even when token totals match.
+
+For multi-replica telemetry, unchanged counters
 produce an explicit `{"idle": true}` entry. A fully idle point fails collection.
 
 ### Compatibility and resource experiments

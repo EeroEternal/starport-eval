@@ -16,3 +16,16 @@ sed -i '1s/"status":200/"status":429/' "$dir/rows.jsonl"
 audit | jq -e '.[0].metering==false and .[0].complete==false and .[1].complete'
 sed -i '1d' "$dir/rows.jsonl"
 if audit; then exit 1; fi
+
+jq -cs 'to_entries[] | .value + {id:(.key+1)}' "$dir/rows.jsonl" >"$dir/reindexed"
+mv "$dir/reindexed" "$dir/rows.jsonl"
+audit | jq -e '.[0] | .metering==false and .complete==false'
+cp "$dir/1.json" "$dir/base"
+for code in 429 503 0; do
+  jq --arg code "$code" '.agentx.points[0] |=
+    (.status_counts={"200":15,($code):1} | .failed_turns=1 |
+     .total_prompt_tokens=150 | .total_completion_tokens=30)' "$dir/base" >"$dir/1.json"
+  audit | jq -e '.[0].metering and .[0].unobserved==1 and (.[0].complete|not) and .[1].complete'
+done
+sed -i '1s/"completion":2/"completion":1/' "$dir/rows.jsonl"
+audit | jq -e '.[0].metering==false'

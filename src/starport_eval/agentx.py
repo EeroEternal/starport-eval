@@ -543,7 +543,7 @@ async def run_agentx_sweep(
                 expected_prompt_tokens=sum(p.total_prompt_tokens for p in points),
                 expected_completion_tokens=sum(p.total_completion_tokens for p in points),
             )
-            if observe_audit["parity_ok"]:
+            if observe_audit["parity_ok"] and observe_audit["request_count_match"]:
                 start = 0
                 for index, point in enumerate(points):
                     end = start + point.total_turns

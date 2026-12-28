@@ -39,6 +39,12 @@ done
 status=0
 for pid in "${pids[@]}";do wait "$pid" || status=1;done
 observe "$cursor" >"$dir/rows.jsonl"
+for ((i=1; i<=index; i++)); do
+    if [[ ! -s $dir/$i.json ]]; then
+        echo "Missing model receipt $i, see $dir/$i.log" >&2
+        exit 1
+    fi
+done
 "$(dirname "$0")/mixed-audit" "$dir" "$cursor" "$index" > "$dir/audit.json"
 jq -e 'all(.[];.metering and .complete)' "$dir/audit.json"
 exit "$status"

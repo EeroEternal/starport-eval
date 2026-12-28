@@ -89,7 +89,10 @@ def summarize_observe_rows(
     if expected_requests is not None:
         audit["expected_requests"] = expected_requests
         audit["request_count_match"] = len(rows) == expected_requests
-        audit["parity_ok"] = audit["parity_ok"] and audit["request_count_match"]
+        unobserved = expected_requests - len(rows)
+        audit["unobserved"] = unobserved
+        failure_budget = expected_requests - expected_status_200 if expected_status_200 is not None else 0
+        audit["parity_ok"] = audit["parity_ok"] and 0 <= unobserved <= failure_budget
     if expected_prompt_tokens is not None:
         audit["expected_prompt_tokens"] = expected_prompt_tokens
         audit["prompt_token_delta"] = prompt_sum - expected_prompt_tokens

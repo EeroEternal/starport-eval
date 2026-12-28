@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 from starport_eval.agents.base import AgentConfig
@@ -128,6 +129,10 @@ def test_scorecard_and_compare() -> None:
     sc = score_receipt(gate=gate, agentx=ax, agents=[])
     assert sc.verdict == "GOOD"
     assert sc.score >= 85
+    rejected = replace(ax, observe_audit={"parity_ok": True, "request_count_match": False, "rows": 9, "status_200_rows": 9})
+    result = score_receipt(gate=gate, agentx=rejected, agents=[])
+    assert result.verdict == "FAIL"
+    assert {f.category for f in result.findings if f.severity == "fail"} == {"reliability"}
 
     r1 = EvalReceipt.create(
         TargetMetadata("starport", "m", "starport-gateway"), gate=gate, agentx=ax, scorecard=sc
@@ -156,6 +161,11 @@ def test_observe_rejects_mismatched_usage_and_extra_rows() -> None:
     assert (audit["non_200_prompt_tokens"], audit["non_200_completion_tokens"]) == (11, 3)
     assert not summarize_observe_rows([row, failed], 2, 22, 6, expected_status_200=1)["parity_ok"]
     assert not summarize_observe_rows([row], 1, 11, 3, expected_status_200=0)["parity_ok"]
+    rejected = summarize_observe_rows([row], 2, 11, 3, expected_status_200=1)
+    assert rejected["parity_ok"] and not rejected["request_count_match"] and rejected["unobserved"] == 1
+    assert not summarize_observe_rows([row], 2, 11, 3)["parity_ok"]
+    assert not summarize_observe_rows([row], 2, 11, 3, expected_status_200=2)["parity_ok"]
+    assert not summarize_observe_rows([row, failed], 1, 11, 3, expected_status_200=1)["parity_ok"]
 
 
 async def test_warm_recall_does_not_inject_a_missing_answer() -> None:

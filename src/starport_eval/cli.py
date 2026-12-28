@@ -116,6 +116,7 @@ async def _cmd_agentx(args: argparse.Namespace) -> int:
             client,
             model=args.model,
             profile_name=args.profile,
+            metrics_ports=tuple(args.xengine_metrics_port),
             concurrencies=concs,
             sessions_per_lane=args.sessions_per_lane,
             seed=args.seed,
@@ -387,6 +388,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     ax = sub.add_parser("agentx", help="Run AgentX-inspired multi-turn prefix-sharing & subagent-branching sweep")
     _add_endpoint_args(ax)
+    ax.add_argument("--xengine-metrics-port", type=int, action="append", default=[], help="Isolated loopback XEngine port, once per replica")
     ax.add_argument("--profile", default="coding-session", choices=sorted(BUILTIN_PROFILES))
     ax.add_argument("--disable-thinking", action="store_true", help="Explicitly request non-thinking inference")
     ax.add_argument("--trace-file", type=Path, default=None, help="Optional JSONL trace file to replay instead of built-in profile")

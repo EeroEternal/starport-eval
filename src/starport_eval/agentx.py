@@ -16,10 +16,11 @@ import json
 import random
 import time
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from starport_eval import xengine
 from starport_eval.client import STARPORT_BODY_LIMIT_BYTES, ChatTurnResult, StarportClient
 from starport_eval.gates import query_starport_observe, summarize_observe_rows
 from starport_eval.schema import AgentXPointResult, AgentXSuiteResult, LatencySummary
@@ -497,8 +498,11 @@ async def run_agentx_sweep(
     trace_file: Path | None = None,
     starport_bin: Path | None = None,
     starport_gateway_dir: Path | None = None,
+    metrics_ports: tuple[int, ...] = (),
 ) -> AgentXSuiteResult:
     concs = concurrencies or [1, 2, 4]
+    if len(set(metrics_ports)) != len(metrics_ports):
+        raise ValueError("duplicate metrics port")
     custom_traces = load_trace_specs(trace_file) if trace_file else None
     effective_name = trace_file.stem if trace_file else profile_name
 
@@ -512,6 +516,7 @@ async def run_agentx_sweep(
 
     points: list[AgentXPointResult] = []
     for c in concs:
+        before = [await asyncio.to_thread(xengine.snapshot, port) for port in metrics_ports]
         pt = await run_agentx_point(
             client,
             model=model,
@@ -522,6 +527,9 @@ async def run_agentx_sweep(
             delay_scale=delay_scale,
             custom_traces=custom_traces,
         )
+        if metrics_ports:
+            after = [await asyncio.to_thread(xengine.drained_snapshot, port) for port in metrics_ports]
+            pt = replace(pt, xengine=[xengine.delta(a, b) for a, b in zip(before, after, strict=True)])
         points.append(pt)
 
     observe_audit: dict[str, Any] | None = None
@@ -543,6 +551,8 @@ async def run_agentx_sweep(
 
     return AgentXSuiteResult(
         profile=effective_name,
+        seed=seed,
+        delay_scale=delay_scale,
         points=points,
         knee_concurrency=_detect_knee(points),
         best_output_tok_s=best_out,

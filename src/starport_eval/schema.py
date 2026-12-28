@@ -121,6 +121,7 @@ class AgentXPointResult:
     completed_sessions_per_min: float
     max_request_bytes: int
     starport_body_limit_ratio: float
+    xengine: list[dict[str, float]] | None = None
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,8 @@ class AgentXSuiteResult:
     best_output_tok_s: float
     best_p50_interactivity_tok_s: float | None
     observe_audit: dict[str, Any] | None = None
+    seed: int | None = None
+    delay_scale: float | None = None
 
 
 @dataclass(frozen=True)

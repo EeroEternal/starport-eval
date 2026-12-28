@@ -176,3 +176,42 @@ async def test_warm_recall_does_not_inject_a_missing_answer() -> None:
     assert [m["role"] for m in warm] == ["system", "user"]
     assert warm[1]["content"].count(needle.group()) == 1
     assert not result.passed
+
+
+def test_xengine_metrics_boundaries():
+    import pytest
+
+    from starport_eval.xengine import COUNTERS, GAUGES, delta, parse_metrics
+
+    body = "\n".join(f"xengine:{name} 0" for name in COUNTERS + GAUGES)
+    before = parse_metrics(body + '\nxengine:request_outcomes_total{model="private"} 12')
+    after = dict(before, step_duration_seconds_total=2, kv_cache_usage_perc=0.3)
+    assert delta(before, after) == {**dict.fromkeys(COUNTERS, 0), "step_duration_seconds_total": 2,
+                                   "kv_before": 0, "kv_after": 0.3}
+    for invalid in ("", body + "\n" + body, body.replace("running 0", "running 1"),
+                    body.replace("hits_total 0", "hits_total NaN")):
+        with pytest.raises(ValueError):
+            parse_metrics(invalid)
+    with pytest.raises(ValueError):
+        delta(after, before)
+    with pytest.raises(ValueError):
+        delta(before, dict(after, spec_decode_num_accepted_tokens_total=1))
+
+
+def test_drained_snapshot_retries_only_busy(monkeypatch):
+    import pytest
+
+    from starport_eval import xengine
+
+    replies = iter([xengine.BusyEngine(), {"idle": 1}, ValueError()])
+
+    def sample(port):
+        reply = next(replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(xengine, "snapshot", sample)
+    assert xengine.drained_snapshot(1) == {"idle": 1}
+    with pytest.raises(ValueError):
+        xengine.drained_snapshot(1)

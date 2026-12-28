@@ -114,3 +114,14 @@ round trip including the tool result. For replica comparisons, keep weights,
 hardware, prompt distribution and token budgets fixed. Use fresh session IDs
 and reverse the order on a second seed. Check high-percentile latencies and
 the observe audit in addition to throughput.
+
+### Isolated XEngine measurements
+
+For `agentx`, repeat `--xengine-metrics-port PORT` once per isolated replica
+in a fixed order. Each concurrency point records counter differences and KV
+occupancy at its boundaries in `agentx.points[].xengine`. The collector reads
+loopback HTTP directly outside the timed section. It sends no gateway credentials
+and saves no addresses or metric labels. Keep other clients off the instances.
+Busy boundaries, missing counters and observed resets invalidate collection.
+Restarts between snapshots may go undetected. KV samples do not measure peak
+memory and summed step durations across replicas are not elapsed time.

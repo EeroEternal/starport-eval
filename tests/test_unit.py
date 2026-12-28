@@ -139,3 +139,40 @@ def test_scorecard_and_compare() -> None:
     md = render_comparison_markdown(diff)
     assert "starport" in md and "xengine" in md
     assert diff["agentx_deltas"][0]["warm_ttft_p50_delta_ms"] == 0.0
+
+
+def test_observe_rejects_mismatched_usage_and_extra_rows() -> None:
+    from starport_eval.gates import summarize_observe_rows
+
+    row = {"id": 1, "schema": "starport.v1", "status": 200, "prompt": 11, "completion": 3}
+    assert summarize_observe_rows([row], 1, 11, 3)["parity_ok"]
+    assert not summarize_observe_rows([row], 1, 10, 3)["parity_ok"]
+    assert not summarize_observe_rows([row], 1, 11, 4)["parity_ok"]
+    assert not summarize_observe_rows([row, row], 1, 22, 6)["parity_ok"]
+    assert not summarize_observe_rows([{**row, "status": 503}], 1, 11, 3)["parity_ok"]
+
+
+async def test_warm_recall_does_not_inject_a_missing_answer() -> None:
+    import re
+    from unittest.mock import AsyncMock
+
+    from starport_eval.client import ChatTurnResult, StarportClient
+    from starport_eval.gates import run_gate_suite
+
+    client = AsyncMock(spec=StarportClient)
+    client.list_models.return_value = (200, {"data": [{"id": "test", "owned_by": "starport"}]}, None)
+    client.chat_completion.side_effect = [
+        ChatTurnResult(
+            status_code=200, ok=True, stream=True, model_requested="test", model_returned="test",
+            content=answer, reasoning_content="", done_seen=True, ttft_ms=1.0,
+            prompt_tokens=500, completion_tokens=2, cached_tokens=200,
+        )
+        for answer in ["42", "42", "", ""]
+    ]
+    result = await run_gate_suite(client, model="test", require_auth=False, check_tool_calls=False)
+    cold, warm = [call.kwargs["messages"] for call in client.chat_completion.await_args_list[-2:]]
+    needle = re.search(r"STARPORT-PASSKEY-[A-F0-9]+", cold[1]["content"])
+    assert needle
+    assert [m["role"] for m in warm] == ["system", "user"]
+    assert warm[1]["content"].count(needle.group()) == 1
+    assert not result.passed

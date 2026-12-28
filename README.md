@@ -90,3 +90,27 @@ uv run starport-eval compare results/starport_qwen38.json \
   --baseline results/xengine_direct.json \
   --markdown-out results/starport_vs_xengine.md
 ```
+
+### Controlled long-context and tool timing tests
+
+Use a dedicated Starport test tenant and an isolated usage database. Concurrent
+unrelated traffic invalidates exact row and usage comparisons. Gate and AgentX
+commands support an explicit `--disable-thinking` experiment on compatible
+models. It sets `chat_template_kwargs.enable_thinking=false` and marks the label.
+
+For `gate`, compare the same `--needle-tokens` with `--needle-output-tokens 64`
+and `--needle-output-tokens 256`. The output allowance applies only to the
+two recall requests. The default `--needle-kind passkey` tests a synthetic
+verification code. Run `--needle-kind label` separately to check a neutral
+shipping identifier. The warm request keeps the archive and asks a new question
+without copying an answer. Passing requires both recalls and reported cache
+reuse. Inspect actual prompt tokens, finish reasons and both recall flags.
+A refusal or truncation on the original task remains a failure there.
+
+The streaming tool gate separates the first delta (including reasoning), the
+first tool name or argument fragment, and the time to a complete first response.
+These values are milliseconds from request start. They are distinct from the
+round trip including the tool result. For replica comparisons, keep weights,
+hardware, prompt distribution and token budgets fixed. Use fresh session IDs
+and reverse the order on a second seed. Check high-percentile latencies and
+the observe audit in addition to throughput.

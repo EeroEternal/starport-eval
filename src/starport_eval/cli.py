@@ -71,6 +71,7 @@ async def _cmd_gate(args: argparse.Namespace) -> int:
         api_key=api_key,
         ca_file=args.ca_file,
         insecure=args.insecure,
+        disable_thinking=args.disable_thinking,
     ) as client:
         gate = await run_gate_suite(
             client,
@@ -78,6 +79,8 @@ async def _cmd_gate(args: argparse.Namespace) -> int:
             expected_owner=expected_owner,
             require_auth=not args.no_auth,
             needle_tokens=args.needle_tokens,
+            needle_output_tokens=args.needle_output_tokens,
+            needle_kind=args.needle_kind,
             check_tool_calls=not args.skip_tool_calls,
             starport_bin=args.starport_bin,
             starport_gateway_dir=args.starport_gateway_dir,
@@ -85,7 +88,7 @@ async def _cmd_gate(args: argparse.Namespace) -> int:
     sc = score_receipt(gate=gate, agentx=None, agents=[])
     receipt = EvalReceipt.create(
         target=TargetMetadata(
-            label=args.label,
+            label=args.label + ("-no-thinking" if args.disable_thinking else ""),
             model=args.model,
             stack_layer=args.stack_layer,
             hardware=args.hardware,
@@ -106,6 +109,7 @@ async def _cmd_agentx(args: argparse.Namespace) -> int:
         api_key=api_key,
         ca_file=args.ca_file,
         insecure=args.insecure,
+        disable_thinking=args.disable_thinking,
         max_connections=max(64, max(concs) * 8),
     ) as client:
         ax = await run_agentx_sweep(
@@ -123,7 +127,7 @@ async def _cmd_agentx(args: argparse.Namespace) -> int:
     sc = score_receipt(gate=None, agentx=ax, agents=[])
     receipt = EvalReceipt.create(
         target=TargetMetadata(
-            label=args.label,
+            label=args.label + ("-no-thinking" if args.disable_thinking else ""),
             model=args.model,
             stack_layer=args.stack_layer,
             hardware=args.hardware,
@@ -376,11 +380,15 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--expected-owner", default="starport", help="Expected owned_by in /v1/models ('any' to skip)")
     g.add_argument("--no-auth", action="store_true", help="Skip 401 unauthenticated check (e.g. direct XEngine)")
     g.add_argument("--needle-tokens", type=int, default=3072, help="Approx token length for needle+prefix check")
+    g.add_argument("--needle-output-tokens", type=int, default=64)
+    g.add_argument("--needle-kind", choices=["passkey", "label"], default="passkey")
+    g.add_argument("--disable-thinking", action="store_true", help="Explicitly request non-thinking inference")
     g.add_argument("--skip-tool-calls", action="store_true", help="Skip tool-call streaming gate")
 
     ax = sub.add_parser("agentx", help="Run AgentX-inspired multi-turn prefix-sharing & subagent-branching sweep")
     _add_endpoint_args(ax)
     ax.add_argument("--profile", default="coding-session", choices=sorted(BUILTIN_PROFILES))
+    ax.add_argument("--disable-thinking", action="store_true", help="Explicitly request non-thinking inference")
     ax.add_argument("--trace-file", type=Path, default=None, help="Optional JSONL trace file to replay instead of built-in profile")
     ax.add_argument("--concurrencies", default="1,2,4", help="Comma-separated concurrent session lanes (e.g. 1,2,4,8)")
     ax.add_argument("--sessions-per-lane", type=int, default=1, help="Sequential sessions executed per concurrency lane")

@@ -61,22 +61,24 @@ def summarize_observe_rows(
         "observed_prompt_tokens": prompt_sum,
         "observed_completion_tokens": completion_sum,
         "replicas_seen": replicas,
-        "parity_ok": schema_ok and missing_usage == 0,
+        "parity_ok": schema_ok and missing_usage == 0 and status_200 == len(rows),
     }
     if expected_requests is not None:
         audit["expected_requests"] = expected_requests
-        audit["request_count_match"] = len(rows) >= expected_requests
+        audit["request_count_match"] = len(rows) == expected_requests
         audit["parity_ok"] = audit["parity_ok"] and audit["request_count_match"]
     if expected_prompt_tokens is not None:
         audit["expected_prompt_tokens"] = expected_prompt_tokens
         audit["prompt_token_delta"] = prompt_sum - expected_prompt_tokens
+        audit["parity_ok"] = audit["parity_ok"] and prompt_sum == expected_prompt_tokens
     if expected_completion_tokens is not None:
         audit["expected_completion_tokens"] = expected_completion_tokens
         audit["completion_token_delta"] = completion_sum - expected_completion_tokens
+        audit["parity_ok"] = audit["parity_ok"] and completion_sum == expected_completion_tokens
     return audit
 
 
-def _build_haystack(target_tokens: int, needle: str, run_nonce: str) -> str:
+def _build_haystack(target_tokens: int, needle: str, run_nonce: str, field: str = "release verification passkey") -> str:
     # Approximate 1.35 tokens per word; deterministic, neutral technical prose.
     target_words = max(120, int(target_tokens / 1.35))
     filler_sentence = (
@@ -92,7 +94,7 @@ def _build_haystack(target_tokens: int, needle: str, run_nonce: str) -> str:
     while words_so_far < target_words:
         if not inserted and words_so_far >= half:
             chunks.append(
-                f"CRITICAL ARCHIVE RECORD: The active release verification passkey is {needle}."
+                f"CRITICAL ARCHIVE RECORD: The active {field} is {needle}."
             )
             inserted = True
             words_so_far += 12
@@ -102,7 +104,7 @@ def _build_haystack(target_tokens: int, needle: str, run_nonce: str) -> str:
         words_so_far += len(filler_words) + 1
     if not inserted:
         chunks.append(
-            f"CRITICAL ARCHIVE RECORD: The active release verification passkey is {needle}."
+            f"CRITICAL ARCHIVE RECORD: The active {field} is {needle}."
         )
     return "\n".join(chunks)
 
@@ -114,6 +116,8 @@ async def run_gate_suite(
     expected_owner: str | None = "starport",
     require_auth: bool = True,
     needle_tokens: int = 3072,
+    needle_output_tokens: int = 64,
+    needle_kind: str = "passkey",
     check_tool_calls: bool = True,
     starport_bin: Path | None = None,
     starport_gateway_dir: Path | None = None,
@@ -195,7 +199,7 @@ async def run_gate_suite(
     json_ok = (
         res_json.ok
         and res_json.model_returned == model
-        and "42" in ans_json
+        and ans_json == "42"
         and (res_json.prompt_tokens or 0) > 0
         and (res_json.completion_tokens or 0) > 0
     )
@@ -233,7 +237,7 @@ async def run_gate_suite(
         and res_sse.done_seen
         and res_sse.sse_error is None
         and res_sse.model_returned == model
-        and "42" in ans_sse
+        and ans_sse == "42"
         and (res_sse.prompt_tokens or 0) > 0
         and (res_sse.completion_tokens or 0) > 0
     )
@@ -303,7 +307,9 @@ async def run_gate_suite(
 
         t1_valid = (
             tc_t1.ok
-            and len(tc_t1.tool_calls) >= 1
+            and len(tc_t1.tool_calls) == 1
+            and tc_t1.finish_reason == "tool_calls"
+            and bool(tc_t1.tool_calls[0].id)
             and tc_t1.tool_calls[0].name == "get_build_token"
             and tc_t1.tool_calls[0].json_valid
             and (tc_t1.tool_calls[0].arguments_parsed or {}).get("component") == "starport-gateway"
@@ -364,14 +370,20 @@ async def run_gate_suite(
                 passed=tc_ok,
                 detail=detail,
                 elapsed_ms=round(elapsed_tc, 2),
-                metrics={"tool_calls_emitted": len(tc_t1.tool_calls)},
+                metrics={
+                    "tool_calls_emitted": len(tc_t1.tool_calls),
+                    "first_delta_ms": tc_t1.ttft_ms,
+                    "first_tool_ms": tc_t1.first_tool_ms,
+                    "tool_ready_ms": tc_t1.elapsed_ms,
+                },
             )
         )
 
     # 6. Long-context needle + warm prefix cache check
     nonce = hashlib.sha256(f"{time.time_ns()}-{model}".encode()).hexdigest()[:12]
-    needle = f"STARPORT-PASSKEY-{nonce[:6].upper()}"
-    haystack = _build_haystack(needle_tokens, needle, nonce)
+    field = "release verification passkey" if needle_kind == "passkey" else "shipment tracking label"
+    needle = f"STARPORT-{needle_kind.upper()}-{nonce[:6].upper()}"
+    haystack = _build_haystack(needle_tokens, needle, nonce, field)
     needle_msgs: list[dict[str, Any]] = [
         {
             "role": "system",
@@ -379,7 +391,7 @@ async def run_gate_suite(
         },
         {
             "role": "user",
-            "content": f"{haystack}\n\nQuestion: What is the active release verification passkey? Reply only with the passkey.",
+            "content": f"{haystack}\n\nQuestion: What is the active {field}? Reply only with the {needle_kind}.",
         },
     ]
     cold_turn = await client.chat_completion(
@@ -387,26 +399,22 @@ async def run_gate_suite(
         messages=needle_msgs,
         stream=True,
         temperature=0.0,
-        max_tokens=64,
+        max_tokens=needle_output_tokens,
     )
     client_requests += 1
     client_prompt_tokens += cold_turn.prompt_tokens or 0
     client_completion_tokens += cold_turn.completion_tokens or 0
 
-    warm_msgs = [
-        *needle_msgs,
-        {"role": "assistant", "content": cold_turn.content.strip() or needle},
-        {
-            "role": "user",
-            "content": "Confirm the exact same release verification passkey one more time. Reply only with the passkey.",
-        },
-    ]
+    warm_msgs = [needle_msgs[0], {
+        "role": "user",
+        "content": f"{haystack}\n\nRepeat the active {field} only.",
+    }]
     warm_turn = await client.chat_completion(
         model=model,
         messages=warm_msgs,
         stream=True,
         temperature=0.0,
-        max_tokens=64,
+        max_tokens=needle_output_tokens,
     )
     client_requests += 1
     client_prompt_tokens += warm_turn.prompt_tokens or 0
@@ -417,7 +425,7 @@ async def run_gate_suite(
     speedup: float | None = None
     if cold_turn.ttft_ms and warm_turn.ttft_ms and warm_turn.ttft_ms > 0:
         speedup = round(cold_turn.ttft_ms / warm_turn.ttft_ms, 2)
-    needle_ok = cold_hit and warm_hit
+    needle_ok = cold_hit and warm_hit and (warm_turn.cached_tokens or 0) > 0
     checks.append(
         GateCheckResult(
             name="long_context_needle_and_prefix_reuse",
@@ -434,6 +442,12 @@ async def run_gate_suite(
                 "warm_ttft_ms": round(warm_turn.ttft_ms, 2) if warm_turn.ttft_ms is not None else None,
                 "warm_cold_ttft_speedup": speedup,
                 "warm_cached_tokens": warm_turn.cached_tokens,
+                "cold_recalled": cold_hit,
+                "needle_kind": needle_kind,
+                "needle_output_tokens": needle_output_tokens,
+                "warm_recalled": warm_hit,
+                "cold_finish": cold_turn.finish_reason,
+                "warm_finish": warm_turn.finish_reason,
                 "cold_prompt_tokens": cold_turn.prompt_tokens,
                 "warm_prompt_tokens": warm_turn.prompt_tokens,
             },

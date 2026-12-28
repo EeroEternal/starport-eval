@@ -210,7 +210,7 @@ class MockXEngineState:
             return "4", None, "stop"
 
         # 4. Needle-in-haystack passkey check
-        passkey_match = re.search(r"STARPORT-PASSKEY-[A-F0-9]+", all_text)
+        passkey_match = re.search(r"STARPORT-(?:PASSKEY|LABEL)-[A-F0-9]+", all_text)
         if passkey_match:
             return passkey_match.group(0), None, "stop"
 

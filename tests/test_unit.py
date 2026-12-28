@@ -150,6 +150,8 @@ def test_observe_rejects_mismatched_usage_and_extra_rows() -> None:
     assert not summarize_observe_rows([row], 1, 11, 4)["parity_ok"]
     assert not summarize_observe_rows([row, row], 1, 22, 6)["parity_ok"]
     assert not summarize_observe_rows([{**row, "status": 503}], 1, 11, 3)["parity_ok"]
+    assert summarize_observe_rows([{**row, "status": 503}], 1, 11, 3, expected_status_200=0)["parity_ok"]
+    assert not summarize_observe_rows([row], 1, 11, 3, expected_status_200=0)["parity_ok"]
 
 
 async def test_warm_recall_does_not_inject_a_missing_answer() -> None:

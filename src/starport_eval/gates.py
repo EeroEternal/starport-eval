@@ -41,6 +41,7 @@ def summarize_observe_rows(
     expected_requests: int | None = None,
     expected_prompt_tokens: int | None = None,
     expected_completion_tokens: int | None = None,
+    expected_status_200: int | None = None,
 ) -> dict[str, Any]:
     schema_ok = all(r.get("schema") == "starport.v1" for r in rows)
     status_200 = sum(1 for r in rows if r.get("status") == 200)
@@ -61,7 +62,7 @@ def summarize_observe_rows(
         "observed_prompt_tokens": prompt_sum,
         "observed_completion_tokens": completion_sum,
         "replicas_seen": replicas,
-        "parity_ok": schema_ok and missing_usage == 0 and status_200 == len(rows),
+        "parity_ok": schema_ok and missing_usage == 0 and status_200 == (len(rows) if expected_status_200 is None else expected_status_200),
     }
     if expected_requests is not None:
         audit["expected_requests"] = expected_requests

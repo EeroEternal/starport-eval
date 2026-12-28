@@ -161,3 +161,23 @@ async def test_real_dsh_agent_through_starport() -> None:
         )
         assert summary.pass_rate == 1.0, f"dsh failed: {summary.outcomes}"
         assert summary.total_http_errors == 0
+
+
+@pytest.mark.skipif(not STARPORT_BIN.exists(), reason="compiled starport binary not found")
+def test_full_label_flags(tmp_path):
+    import json
+
+    from starport_eval.cli import main
+
+    output = tmp_path / "full.json"
+    with launch_local_starport_stack(starport_bin=STARPORT_BIN, model="test", replicas=1) as stack:
+        result = main(["full", "--base-url", stack.gateway_url, "--model", stack.model,
+                       "--api-key", stack.api_key, "--ca-file", str(stack.ca_file),
+                       "--disable-thinking", "--needle-kind", "label", "--needle-output-tokens", "256",
+                       "--profile", "quick", "--concurrencies", "1", "--delay-scale", "0",
+                       "--harnesses", "", "--output", str(output)])
+    assert result == 0
+    receipt = json.loads(output.read_text())
+    assert receipt["target"]["label"].endswith("-no-thinking")
+    assert receipt["gate"]["passed"]
+    assert any(c["metrics"].get("needle_kind") == "label" for c in receipt["gate"]["checks"])

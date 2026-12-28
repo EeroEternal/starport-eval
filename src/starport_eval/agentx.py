@@ -539,6 +539,7 @@ async def run_agentx_sweep(
             observe_audit = summarize_observe_rows(
                 obs_rows,
                 expected_requests=sum(p.total_turns for p in points),
+                expected_status_200=sum(p.status_counts.get("200", 0) for p in points),
                 expected_prompt_tokens=sum(p.total_prompt_tokens for p in points),
                 expected_completion_tokens=sum(p.total_completion_tokens for p in points),
             )

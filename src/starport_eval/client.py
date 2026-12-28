@@ -174,10 +174,10 @@ class StarportClient:
             payload["tool_choice"] = tool_choice
         if stream:
             payload["stream_options"] = {"include_usage": True}
-        if self.disable_thinking:
-            payload["chat_template_kwargs"] = {"enable_thinking": False}
         if extra_body:
             payload.update(extra_body)
+        if self.disable_thinking:
+            payload["chat_template_kwargs"] = {**payload.get("chat_template_kwargs", {}), "enable_thinking": False}
 
         raw_body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         request_bytes = len(raw_body)

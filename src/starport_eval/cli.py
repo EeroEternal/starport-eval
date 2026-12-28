@@ -196,6 +196,7 @@ async def _cmd_full(args: argparse.Namespace) -> int:
         api_key=api_key,
         ca_file=args.ca_file,
         insecure=args.insecure,
+        disable_thinking=args.disable_thinking,
         max_connections=max(64, max(concs) * 8),
     ) as client:
         gate = await run_gate_suite(
@@ -204,6 +205,8 @@ async def _cmd_full(args: argparse.Namespace) -> int:
             expected_owner=expected_owner,
             require_auth=not args.no_auth,
             needle_tokens=args.needle_tokens,
+            needle_output_tokens=args.needle_output_tokens,
+            needle_kind=args.needle_kind,
             starport_bin=args.starport_bin,
             starport_gateway_dir=args.starport_gateway_dir,
         )
@@ -252,7 +255,7 @@ async def _cmd_full(args: argparse.Namespace) -> int:
     sc = score_receipt(gate=gate, agentx=ax, agents=agents)
     receipt = EvalReceipt.create(
         target=TargetMetadata(
-            label=args.label,
+            label=args.label + ("-no-thinking" if args.disable_thinking else ""),
             model=args.model,
             stack_layer=args.stack_layer,
             hardware=args.hardware,
@@ -412,6 +415,9 @@ def build_parser() -> argparse.ArgumentParser:
     fl.add_argument("--expected-owner", default="starport")
     fl.add_argument("--no-auth", action="store_true")
     fl.add_argument("--needle-tokens", type=int, default=3072)
+    fl.add_argument("--needle-output-tokens", type=int, default=64)
+    fl.add_argument("--needle-kind", choices=["passkey", "label"], default="passkey")
+    fl.add_argument("--disable-thinking", action="store_true", help="Disable thinking for gate and AgentX requests only")
     fl.add_argument("--continue-on-gate-fail", action="store_true")
     fl.add_argument("--profile", default="coding-session", choices=sorted(BUILTIN_PROFILES))
     fl.add_argument("--trace-file", type=Path, default=None)

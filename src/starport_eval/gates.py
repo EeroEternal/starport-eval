@@ -48,8 +48,9 @@ def summarize_observe_rows(
     missing_usage = sum(
         1 for r in rows if r.get("status") == 200 and (r.get("prompt") is None or r.get("completion") is None)
     )
-    prompt_sum = sum(int(r.get("prompt") or 0) for r in rows)
-    completion_sum = sum(int(r.get("completion") or 0) for r in rows)
+    failed = [r for r in rows if r.get("status") != 200]
+    prompt_sum = sum(int(r.get("prompt") or 0) for r in rows if r.get("status") == 200)
+    completion_sum = sum(int(r.get("completion") or 0) for r in rows if r.get("status") == 200)
     replicas = sorted({str(r.get("replica")) for r in rows if r.get("replica")})
     last_id = max((int(r["id"]) for r in rows), default=0)
 
@@ -61,6 +62,8 @@ def summarize_observe_rows(
         "missing_usage_rows": missing_usage,
         "observed_prompt_tokens": prompt_sum,
         "observed_completion_tokens": completion_sum,
+        "non_200_prompt_tokens": sum(int(r.get("prompt") or 0) for r in failed),
+        "non_200_completion_tokens": sum(int(r.get("completion") or 0) for r in failed),
         "replicas_seen": replicas,
         "parity_ok": schema_ok and missing_usage == 0 and status_200 == (len(rows) if expected_status_200 is None else expected_status_200),
     }

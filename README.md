@@ -125,3 +125,8 @@ and saves no addresses or metric labels. Keep other clients off the instances.
 Busy boundaries, missing counters and observed resets invalidate collection.
 Restarts between snapshots may go undetected. KV samples do not measure peak
 memory and summed step durations across replicas are not elapsed time.
+
+With an AgentX observation audit, token parity compares HTTP 200 totals.
+Non-200 tokens are reported separately and any audited non-200 response
+still fails reliability. For multi-replica telemetry, unchanged counters
+produce an explicit `{"idle": true}` entry. A fully idle point fails collection.

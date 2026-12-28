@@ -529,7 +529,10 @@ async def run_agentx_sweep(
         )
         if metrics_ports:
             after = [await asyncio.to_thread(xengine.drained_snapshot, port) for port in metrics_ports]
-            pt = replace(pt, xengine=[xengine.delta(a, b) for a, b in zip(before, after, strict=True)])
+            engines = [xengine.delta(a, b) for a, b in zip(before, after, strict=True)]
+            if all(engine.get("idle") for engine in engines):
+                raise ValueError("no XEngine activity during measurement")
+            pt = replace(pt, xengine=engines)
         points.append(pt)
 
     observe_audit: dict[str, Any] | None = None

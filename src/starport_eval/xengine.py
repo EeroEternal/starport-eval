@@ -50,8 +50,10 @@ def snapshot(port: int) -> dict[str, float]:
         conn.close()
 
 
-def delta(before: dict[str, float], after: dict[str, float]) -> dict[str, float]:
+def delta(before: dict[str, float], after: dict[str, float]) -> dict[str, float] | dict[str, bool]:
     diff = {key: after[key] - before[key] for key in COUNTERS}
+    if not any(diff.values()):
+        return {"idle": True}
     if min(diff.values()) < 0 or diff["step_duration_seconds_total"] <= 0:
         raise ValueError("XEngine counters reset or inactive")
     if diff["spec_decode_num_accepted_tokens_total"] > diff["spec_decode_num_draft_tokens_total"]:

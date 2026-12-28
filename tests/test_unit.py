@@ -150,7 +150,11 @@ def test_observe_rejects_mismatched_usage_and_extra_rows() -> None:
     assert not summarize_observe_rows([row], 1, 11, 4)["parity_ok"]
     assert not summarize_observe_rows([row, row], 1, 22, 6)["parity_ok"]
     assert not summarize_observe_rows([{**row, "status": 503}], 1, 11, 3)["parity_ok"]
-    assert summarize_observe_rows([{**row, "status": 503}], 1, 11, 3, expected_status_200=0)["parity_ok"]
+    failed = {**row, "id": 2, "status": 499}
+    audit = summarize_observe_rows([row, failed], 2, 11, 3, expected_status_200=1)
+    assert audit["parity_ok"]
+    assert (audit["non_200_prompt_tokens"], audit["non_200_completion_tokens"]) == (11, 3)
+    assert not summarize_observe_rows([row, failed], 2, 22, 6, expected_status_200=1)["parity_ok"]
     assert not summarize_observe_rows([row], 1, 11, 3, expected_status_200=0)["parity_ok"]
 
 
@@ -187,6 +191,7 @@ def test_xengine_metrics_boundaries():
 
     body = "\n".join(f"xengine:{name} 0" for name in COUNTERS + GAUGES)
     before = parse_metrics(body + '\nxengine:request_outcomes_total{model="private"} 12')
+    assert delta(before, before) == {"idle": True}
     after = dict(before, step_duration_seconds_total=2, kv_cache_usage_perc=0.3)
     assert delta(before, after) == {**dict.fromkeys(COUNTERS, 0), "step_duration_seconds_total": 2,
                                    "kv_before": 0, "kv_after": 0.3}
@@ -217,3 +222,17 @@ def test_drained_snapshot_retries_only_busy(monkeypatch):
     assert xengine.drained_snapshot(1) == {"idle": 1}
     with pytest.raises(ValueError):
         xengine.drained_snapshot(1)
+
+
+async def test_disable_thinking_handles_null_and_preserves_other_template_fields(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from starport_eval.client import StarportClient
+
+    async with StarportClient("https://example.org", disable_thinking=True) as client:
+        send = AsyncMock()
+        monkeypatch.setattr(client, "_chat_stream", send)
+        for kwargs in (None, {"other": 42, "enable_thinking": True}):
+            await client.chat_completion(model="test", messages=[], extra_body={"chat_template_kwargs": kwargs})
+            body = json.loads(send.call_args.args[1])
+            assert body["chat_template_kwargs"] == {**(kwargs or {}), "enable_thinking": False}

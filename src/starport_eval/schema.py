@@ -121,7 +121,7 @@ class AgentXPointResult:
     completed_sessions_per_min: float
     max_request_bytes: int
     starport_body_limit_ratio: float
-    xengine: list[dict[str, float]] | None = None
+    xengine: list[dict[str, float] | dict[str, bool]] | None = None
 
 
 @dataclass(frozen=True)

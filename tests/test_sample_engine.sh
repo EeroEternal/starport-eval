@@ -17,6 +17,10 @@ case "${!#}" in
         ms=0
         steps=0
         if [[ -f $marker && ${!#} == *:8001/* ]]; then ms=$duration; steps=$delta; fi
+        if [[ -n ${phase:-} ]];then
+            printf '{"prefill_steps":0,"decode_steps":%s,"step_duration_ms_total":%s,"prefill_only_us_total":0,"decode_only_us_total":%s,"mixed_step_us_total":0}\n' "$steps" "$ms" "$((ms*phase))"
+            exit 0
+        fi
         printf '{"prefill_steps":0,"decode_steps":%s,"step_duration_ms_total":%s}\n' "$steps" "$ms";;
     *) exit 1;;
 esac
@@ -31,3 +35,6 @@ jq -e '.step_ms==10 and .decode_steps==2' "$d/partial/0.steps.json"
 jq -e '.step_ms==0 and .decode_steps==0' "$d/partial/1.steps.json"
 if run idle 0 0; then exit 1; fi
 if run inconsistent 0 1; then exit 1; fi
+phase=1000 run timed 10 2
+jq -e '.decode_only_us==10000 and .prefill_only_us==0 and .mixed_step_us==0' "$d/timed/0.steps.json"
+if phase=999 run mismatch 10 2; then exit 1; fi

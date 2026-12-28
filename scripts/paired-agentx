@@ -20,13 +20,18 @@ mkdir -- "$out"
 if (( $# == 5 )); then
     jq -es '
       def positive: type=="number" and .>0 and .<2147483648 and .==floor;
-      def valid($steps):
-        type=="object" and keys==["draft","pressure","step"] and
+      def valid($steps;$grid):
+        type=="object" and (del(.high_batch)|keys==["draft","pressure","step"]) and
+        (if has("high_batch") then .draft as $k | .high_batch |
+          keys==["threshold","tokens"] and (.threshold|positive) and (.tokens|positive and .<$k) and
+          (.threshold as $t|$grid|index($t)!=null) else true end) and
         (.step|positive) and (.draft|positive) and (.pressure|type=="boolean") and
         (.step as $step|$steps|index($step)!=null);
       if length==1 and (.[0]|.steps as $steps |
+         (if has("batch_thresholds") then .batch_thresholds else [] end) as $grid |
+         ($grid|type=="array" and all(.[];positive) and unique==.) and
          ($steps|type=="array" and length>0 and all(.[];positive) and unique==.) and
-         .control!=.candidate and ([.control,.candidate]|all(valid($steps))))
+         .control!=.candidate and ([.control,.candidate]|all(valid($steps;$grid))))
       then .[0] else error("invalid paired settings or step grid") end' "$5" >"$out/settings.json"
 fi
 for index in "${!seeds[@]}"; do
@@ -62,6 +67,6 @@ for index in "${!seeds[@]}"; do
 done
 jq -es 'map(.workload|.points|=sort)|unique|length==1' "$out/runs.jsonl" >/dev/null
 if (( $# == 5 )); then
-    jq -s --slurpfile cfg "$out/settings.json" '{steps:$cfg[0].steps,runs:map({id,settings:$cfg[0][.arm]})}' "$out/runs.jsonl" >"$out/campaign.json"
+    jq -s --slurpfile cfg "$out/settings.json" '{steps:$cfg[0].steps,runs:map({id,settings:$cfg[0][.arm]})} + ($cfg[0]|if has("batch_thresholds") then {batch_thresholds} else {} end)' "$out/runs.jsonl" >"$out/campaign.json"
 fi
 touch "$out/complete"

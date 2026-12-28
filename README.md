@@ -219,3 +219,24 @@ Archive the exact receipt bytes with their engine samples via Evolith
 `scripts/starport-wave`. After `complete` appears, pass the generated
 `campaign.json` to `scripts/starport-next`. Completion means the pair ran,
 not that it met performance or quality requirements.
+
+### Timing a single concurrency point
+
+On a dedicated gateway with timing support, record the latest observation ID
+before one AgentX point, then save `starport timing --after ID` from the same
+gateway after the run. Collect per-replica counters with `scripts/sample-engine`
+using the same replica order as AgentX. Run
+`scripts/phase-summary RECEIPT TIMING_JSONL SAMPLE_DIR` for a window with
+complete streamed output. The cursor range must fit one 10000-row page.
+Queue time is removed per request before computing P95. Gateway timing starts
+after authentication, while AgentX measures client latency. Step times are
+aggregate wall time across replicas. Mixed steps are separate and never
+charged to both prefill and decode. Old engines without these counters still
+support sampling but cannot provide a phase summary.
+
+For a batch-dependent draft trial, add a strictly increasing
+`"batch_thresholds":[4,6,8]` grid to paired settings and
+`"high_batch":{"threshold":6,"tokens":2}` to a draft-3 candidate.
+Configure the driver to launch that arm with
+`--spec-high-batch-threshold 6 --spec-high-batch-tokens 2`.
+Use a common model, backend, method and version across the pair.

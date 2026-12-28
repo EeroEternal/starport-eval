@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if (( $# != 3 )); then
+    echo "Usage: phase-summary RECEIPT TIMING_JSONL SAMPLE_DIR" >&2
+    exit 2
+fi
+shopt -s nullglob
+steps=("$3"/*.steps.json)
+(( ${#steps[@]} > 0 ))
+for i in "${!steps[@]}"; do steps[$i]="$3/$i.steps.json"; done
+jq -es --slurpfile rows "$2" --slurpfile receipt "$1" '
+def uint: type=="number" and .>=0 and .==floor;
+def p95: sort | .[(length*0.95|ceil)-1];
+def times: [.prefill_only_us,.decode_only_us,.mixed_step_us];
+. as $steps | $receipt[0] as $r | $r.agentx.observe_audit as $audit | $r.agentx.points[0] as $p |
+if ($receipt|length)!=1 or $r.schema!="starport.eval.v1" or ($r.agentx.points|length)!=1 or
+   ($audit.last_id|uint|not) or ($p.total_turns|uint|not) or $p.total_turns==0 or $p.status_counts!={"200":$p.total_turns} or
+   $p.failed_turns!=0 or $p.incomplete_streams!=0 or $audit.parity_ok!=true or
+   $audit.request_count_match!=true or ($rows|length)!=$p.total_turns or
+   $rows[-1].id!=$audit.last_id or ($rows|map(.id))!=[range($audit.last_id-$p.total_turns+1;$audit.last_id+1)] or
+   any($rows[];(has("queue_us")|not) or .schema!="starport.timing.v1" or .status!=200 or (.first_output_us|uint|not)
+     or (.queue_us!=null and (.queue_us|uint|not)) or .first_output_us<(.queue_us//0)) or
+   ($rows|group_by(.replica)|map({key:.[0].replica,value:length})|from_entries)!=$p.replica_requests
+then error("unmatched or incomplete single-point timing window") else . end |
+if length!=$r.target.replicas or ($p.xengine|length)!=length or
+   any(.[]; (.step_ms|type!="number" or .<0) or (times|all(uint)|not) or ((times|add)-(.step_ms*1000|round)|fabs)>1) or
+   any(range(length);. as $i| (($steps[$i].step_ms-$p.xengine[$i].step_duration_seconds_total*1000)|fabs)>0.01)
+then error("missing or inconsistent step durations") else . end |
+{label:$r.target.label,lanes:$p.concurrency,requests:$p.total_turns,
+ queued:($rows|map(select(.queue_us!=null))|length),
+ queue_p95_ms:($rows|map(.queue_us//0)|p95/1000),
+ gateway_first_p95_ms:($rows|map(.first_output_us)|p95/1000),
+ excluding_queue_p95_ms:($rows|map(.first_output_us-(.queue_us//0))|p95/1000),
+ prefill_ms:(map(.prefill_only_us)|add/1000),decode_ms:(map(.decode_only_us)|add/1000),
+ mixed_ms:(map(.mixed_step_us)|add/1000),output:$p.output_tok_s,
+ cold:$p.ttft_cold_ms.p95,overall:$p.ttft_all_ms.p95,subagent:$p.ttft_subagent_ms.p95,
+ warm:$p.ttft_warm_ms.p95,tpot:$p.tpot_ms.p95}' "${steps[@]}"

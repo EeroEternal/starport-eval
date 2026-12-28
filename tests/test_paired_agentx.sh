@@ -40,3 +40,12 @@ for invalid in '.steps=[]' '.steps=[64,32]' '.steps=[32,32,64]' '.steps=[0,32,64
     if MARKER="$d/called" scripts/paired-agentx "$dir/out" 1,2 8 "$d/driver" "$d/bad"; then exit 1; fi
     test ! -e "$d/called"
 done
+jq '.batch_thresholds=[2,4,8]|.candidate.high_batch={threshold:4,tokens:2}' "$d/config" >"$d/adaptive"
+scripts/paired-agentx "$d/dynamic" 1,2 8 "$d/driver" "$d/adaptive"
+jq -e '.batch_thresholds==[2,4,8] and .runs[1].settings.high_batch.tokens==2' "$d/dynamic/campaign.json"
+for invalid in '.candidate.high_batch.tokens=3' '.candidate.high_batch.threshold=1' '.batch_thresholds=[2,2]';do
+    jq "$invalid" "$d/adaptive" >"$d/bad"
+    dir=$(mktemp -d "$d/grid.XXXXXX")
+    if MARKER="$d/called" scripts/paired-agentx "$dir/out" 1,2 8 "$d/driver" "$d/bad";then exit 1;fi
+    test ! -e "$d/called"
+done

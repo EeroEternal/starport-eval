@@ -1,0 +1,92 @@
+# starport-eval
+
+**Agentic inference & coding-agent evaluation benchmark for [Starport](../starport) + Nebula + XEngine.**
+
+Tests whether a Starport deployment (`client → Starport gateway → Starport node → Nebula → XEngine`) is fast, accurate, cache-efficient, and reliable under both **AgentX-style multi-turn serving workloads** and **real coding agents** (**DeepSeek Harness `dsh`**, **Pi Coding Agent `pi.dev`**, and an instrumented OpenAI ReAct agent).
+
+## What It Evaluates
+
+1. **Fail-Stop Contract & Router Gates (`starport-eval gate`)**
+   - Unauthenticated `401` rejection & exact `/v1/models` catalog/owner identity
+   - Non-streaming JSON + streaming SSE parity, `[DONE]` termination, and Starport `stream_options.include_usage` accounting
+   - Streaming OpenAI `tool_calls` reassembly & multi-turn tool-result round-trip (critical for `dsh`, `pi`, and coding agents)
+   - Long-context needle-in-haystack recall + warm prefix-cache reuse check
+   - Optional **`starport observe` parity audit** reconciling client metrics against Starport's SQLite `starport.v1` JSONL rows (`missing_usage == 0`)
+
+2. **AgentX-Inspired Agentic Serving Benchmark (`starport-eval agentx`)**
+   - Learned from **SemiAnalysis InferenceX / `agentx-harness`**:
+     - Per-session cache-busting markers (`[rid:<hash>]`) to avoid artificial cross-user cache hits
+     - Byte-identical growing prefixes across multi-turn sessions + concurrent **subagent fan-out branches**
+     - Realistic inter-turn tool/think pauses (`max(0, trace_delay - api_elapsed)`)
+     - **Theoretical Prefix Cache Hit Rate** vs **Observed Cache Hit Rate** & **Warm/Cold TTFT Speedup** (exposes KV-cache eviction or multi-replica cache thrashing under Starport's stateless `(active+1)/(capacity*weight)` router!)
+     - Concurrency sweep charting **User Interactivity (`tok/s`) vs Output Throughput (`tok/s`)** and detecting the latency "knee"
+     - Tracks request payload bytes against Starport's 4 MiB `DefaultBodyLimit` (`HTTP 413`)
+
+3. **Real Coding Agent End-to-End Suite (`starport-eval agent`)**
+   - Drives real **`dsh`** (`dsh --profile headless --patch ... --json`), real **`pi`** (`pi --agent-dir ... --mode json -p`), and **`builtin`** (4-tool ReAct reference agent) against Starport HTTPS with `NODE_EXTRA_CA_CERTS` and scrubbed proxy env vars
+   - Runs isolated workspaces with **deterministic programmatic verifiers** (unit tests & exact JSON artifacts — zero LLM-as-judge):
+     - `bugfix_token_bucket` — fix token-bucket edge cases
+     - `sse_frame_reassembly` — fix incremental SSE chunk/CRLF/usage parsing
+     - `multi_file_router_weight` — implement Starport-style weighted replica selection across files
+     - `log_forensics_needle` — inspect multi-shard `starport.v1` telemetry logs and emit `report.json`
+   - Supports concurrent agent swarms (`--concurrency N`) to measure pass-rate stability, queue stalls, and 429/503 behavior under simultaneous coding agents
+
+4. **Stack Overhead Comparison & Scorecard (`starport-eval compare`)**
+   - Compare **Starport Gateway → Node → Nebula → XEngine** against **direct XEngine** or **Nebula** (or candidate vs incumbent) to quantify exact router overhead (`Δ Warm TTFT`, `Δ Interactivity`, `Δ Output tok/s`, `Δ Cache Hit`, `Δ Agent Pass Rate`)
+   - Emits privacy-scrubbed `starport.eval.v1` JSON receipts and Markdown reports with a `GOOD` / `ACCEPTABLE_WITH_CAVEATS` / `FAIL` scorecard
+
+## Install
+
+```bash
+cd ~/dev/starport-eval
+uv sync --extra dev
+```
+
+## Quickstart
+
+### 1. Inspect available profiles, tasks, and local agent binaries
+```bash
+uv run starport-eval list
+```
+
+### 2. Run a self-contained local demo against the real `~/dev/starport` binary
+Boots local Mock XEngine + Mock Nebula + **real Starport Node + real Starport Gateway over TLS**, issues a real tenant key, verifies `starport observe`, runs AgentX sweep + coding agents:
+```bash
+uv run starport-eval local-demo --harnesses builtin,pi,dsh --replicas 1
+```
+Try `--replicas 2` to see how Starport's stateless load balancer affects multi-replica KV prefix cache capture!
+
+### 3. Evaluate a live Starport + Nebula + XEngine deployment
+```bash
+uv run starport-eval full \
+  --base-url https://gateway.example.org/v1 \
+  --ca-file ~/.config/starport/ca.pem \
+  --key-file ~/.config/starport/team-a.key \
+  --model Qwen3.8-Flash-Next \
+  --label starport-qwen38 \
+  --hardware 8x5090-TP8 \
+  --profile coding-session \
+  --concurrencies 1,2,4,8 \
+  --harnesses builtin,pi,dsh \
+  --tasks all \
+  --output results/starport_qwen38.json \
+  --markdown-out results/starport_qwen38.md
+```
+
+### 4. Quantify Starport + Nebula overhead vs Direct XEngine
+```bash
+# Baseline directly against XEngine
+uv run starport-eval full \
+  --base-url http://127.0.0.1:8000/v1 \
+  --no-auth --expected-owner xengine \
+  --stack-layer xengine --label xengine-direct \
+  --model Qwen3.8-Flash-Next \
+  --concurrencies 1,2,4 \
+  --harnesses builtin,pi,dsh \
+  --output results/xengine_direct.json
+
+# Compare Starport vs direct XEngine
+uv run starport-eval compare results/starport_qwen38.json \
+  --baseline results/xengine_direct.json \
+  --markdown-out results/starport_vs_xengine.md
+```

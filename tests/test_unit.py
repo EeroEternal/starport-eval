@@ -1,0 +1,141 @@
+"""Unit tests for client helpers, tasks, scorecard, and comparison."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+from pathlib import Path
+
+from starport_eval.agents.base import AgentConfig
+from starport_eval.agents.dsh_agent import build_dsh_patch
+from starport_eval.agents.pi_agent import build_pi_models_json
+from starport_eval.agentx import load_trace_specs
+from starport_eval.client import extract_cached_tokens, normalize_api_base
+from starport_eval.compare import compare_receipts, render_comparison_markdown, score_receipt
+from starport_eval.schema import (
+    AgentXPointResult,
+    AgentXSuiteResult,
+    EvalReceipt,
+    GateCheckResult,
+    GateSuiteResult,
+    LatencySummary,
+    TargetMetadata,
+)
+from starport_eval.tasks import BUILTIN_TASKS
+
+
+def test_normalize_api_base() -> None:
+    assert normalize_api_base("https://gw.example:8443") == "https://gw.example:8443/v1"
+    assert normalize_api_base("https://gw.example:8443/v1/") == "https://gw.example:8443/v1"
+
+
+def test_extract_cached_tokens_variants() -> None:
+    assert extract_cached_tokens({"prompt_tokens_details": {"cached_tokens": 512}}) == (512, True)
+    assert extract_cached_tokens({"prompt_cache_hit_tokens": 256}) == (256, True)
+    assert extract_cached_tokens({"prompt_tokens": 1000}) == (None, False)
+
+
+def test_pi_and_dsh_config_builders() -> None:
+    cfg = AgentConfig(
+        base_url="https://127.0.0.1:8443",
+        model="qwen3-coder",
+        api_key="secret-key",
+    )
+    pi_cfg = build_pi_models_json(cfg)
+    assert pi_cfg["providers"]["starport"]["baseUrl"] == "https://127.0.0.1:8443/v1"
+    assert pi_cfg["providers"]["starport"]["models"][0]["id"] == "qwen3-coder"
+
+    dsh_patch = build_dsh_patch(cfg)
+    by_id = {row["id"]: row for row in dsh_patch}
+    assert by_id["llm-pi-ai"]["config"]["providers"]["starport"]["baseURL"] == "https://127.0.0.1:8443/v1"
+    assert by_id["agent-default-model"]["config"] == {"provider": "starport", "model": "qwen3-coder"}
+    assert by_id["session-title-llm"]["disabled"] is True
+
+
+def test_builtin_tasks_fail_before_fix() -> None:
+    for tid, task in BUILTIN_TASKS.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            task.setup(ws)
+            passed, _ = task.verify(ws)
+            assert not passed, f"Task {tid} should fail before agent fixes it"
+
+
+def test_load_custom_trace_specs(tmp_path: Path) -> None:
+    trace_file = tmp_path / "trace.jsonl"
+    trace_file.write_text(
+        json.dumps(
+            {
+                "turns": [
+                    {"input_tokens": 2048, "output_tokens": 100, "delay_s": 0.0},
+                    {"input_tokens": 3500, "output_tokens": 80, "delay_s": 0.5, "subagent_branches": 2},
+                ]
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    sessions = load_trace_specs(trace_file)
+    assert len(sessions) == 1
+    assert len(sessions[0]) == 2
+    assert sessions[0][0].delta_input_tokens == 2048
+    assert sessions[0][1].delta_input_tokens == 3500 - 2048
+    assert sessions[0][1].subagent_branches == 2
+
+
+def test_scorecard_and_compare() -> None:
+    lat = LatencySummary.from_values([10.0, 20.0, 30.0])
+    pt_base = AgentXPointResult(
+        profile="quick",
+        concurrency=2,
+        sessions_started=2,
+        sessions_completed=2,
+        total_turns=10,
+        successful_turns=10,
+        failed_turns=0,
+        error_rate=0.0,
+        status_counts={"200": 10},
+        incomplete_streams=0,
+        payload_limit_rejects=0,
+        wall_time_s=2.0,
+        ttft_all_ms=lat,
+        ttft_cold_ms=LatencySummary.from_values([40.0]),
+        ttft_warm_ms=LatencySummary.from_values([10.0]),
+        ttft_subagent_ms=LatencySummary.from_values([12.0]),
+        tpot_ms=LatencySummary.from_values([2.0]),
+        itl_ms=LatencySummary.from_values([2.0]),
+        interactivity_tok_s=LatencySummary.from_values([500.0]),
+        turn_latency_ms=lat,
+        output_tok_s=400.0,
+        prompt_tok_s=8000.0,
+        total_prompt_tokens=16000,
+        total_completion_tokens=800,
+        total_cached_tokens=11200,
+        cached_tokens_reported_turns=10,
+        theoretical_prefix_hit_rate=0.75,
+        observed_cache_hit_rate=0.70,
+        warm_cold_ttft_speedup=4.0,
+        completed_sessions_per_min=60.0,
+        max_request_bytes=64000,
+        starport_body_limit_ratio=0.015,
+    )
+    gate = GateSuiteResult(
+        passed=True,
+        checks=[GateCheckResult("ok", True, "ok", 5.0)],
+        elapsed_ms=5.0,
+    )
+    ax = AgentXSuiteResult("quick", [pt_base], 2, 400.0, 500.0)
+    sc = score_receipt(gate=gate, agentx=ax, agents=[])
+    assert sc.verdict == "GOOD"
+    assert sc.score >= 85
+
+    r1 = EvalReceipt.create(
+        TargetMetadata("starport", "m", "starport-gateway"), gate=gate, agentx=ax, scorecard=sc
+    ).to_dict()
+    r2 = EvalReceipt.create(
+        TargetMetadata("xengine", "m", "xengine"), gate=gate, agentx=ax, scorecard=sc
+    ).to_dict()
+    diff = compare_receipts(r1, r2)
+    md = render_comparison_markdown(diff)
+    assert "starport" in md and "xengine" in md
+    assert diff["agentx_deltas"][0]["warm_ttft_p50_delta_ms"] == 0.0

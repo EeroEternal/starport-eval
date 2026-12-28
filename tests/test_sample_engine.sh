@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+d=$(mktemp -d)
+trap 'rm -rf -- "$d"' EXIT
+cat >"$d/nvidia-smi" <<'MOCK'
+#!/bin/bash
+echo '0, 512'
+echo '1, 1024'
+exec sleep 10
+MOCK
+cat >"$d/curl" <<'MOCK'
+#!/bin/bash
+case "${!#}" in
+    */metrics) printf 'xengine:kv_cache_usage_perc 0\nxengine:num_requests_running 0\nxengine:num_requests_waiting 0\n';;
+    */admin/step-stats)
+        ms=0
+        steps=0
+        if [[ -f $marker && ${!#} == *:8001/* ]]; then ms=$duration; steps=$delta; fi
+        printf '{"prefill_steps":0,"decode_steps":%s,"step_duration_ms_total":%s}\n' "$steps" "$ms";;
+    *) exit 1;;
+esac
+MOCK
+chmod +x "$d/curl" "$d/nvidia-smi"
+run() {
+    PATH="$d:$PATH" marker="$d/$1.done" duration="$2" delta="$3" \
+        scripts/sample-engine "$d/$1" 0,1 8001,8002 touch "$d/$1.done"
+}
+run partial 10 2
+jq -e '.step_ms==10 and .decode_steps==2' "$d/partial/0.steps.json"
+jq -e '.step_ms==0 and .decode_steps==0' "$d/partial/1.steps.json"
+if run idle 0 0; then exit 1; fi
+if run inconsistent 0 1; then exit 1; fi

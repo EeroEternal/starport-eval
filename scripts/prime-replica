@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+if (( $# != 9 )); then
+    echo 'Usage: prime-replica HTTPS_BASE_V1 CA_FILE KEY_FILE BIN GATEWAY_DIR MODEL PROFILE VALIDATION_P95_MS NEW_DIR' >&2
+    exit 2
+fi
+dir=$9
+[[ $8 =~ ^[1-9][0-9]*$ ]]
+mkdir -- "$dir"
+seed=$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')
+for phase in prime validation; do
+    seed=$((seed+1))
+    starport-eval agentx --base-url "$1" --ca-file "$2" --key-file "$3" --starport-bin "$4" \
+        --starport-gateway-dir "$5" --model "$6" --profile "$7" --label "$phase" --replicas 1 \
+        --seed "$seed" --concurrencies 1 --sessions-per-lane 1 --delay-scale 0 \
+        --output "$dir/$phase.json" > "$dir/$phase.log" 2>&1
+    jq -e '.agentx as $a | $a.observe_audit.parity_ok==true and
+        ($a.observe_audit.replicas_seen|length)==1 and ($a.points|length)==1 and
+        ($a.points[0]|.sessions_completed==1 and .failed_turns==0 and .total_turns>0 and
+        .status_counts=={"200":.total_turns} and .incomplete_streams==0)' "$dir/$phase.json" >/dev/null
+done
+jq -s --argjson limit "$8" '
+  [.[].agentx] | .[1].points[0].ttft_all_ms.p95 as $p |
+  {prime_s:.[0].points[0].wall_time_s,validation_p95_ms:$p,limit_ms:$limit,
+   passed:(.[0].seed!=.[1].seed and .[0].observe_audit.replicas_seen==.[1].observe_audit.replicas_seen
+     and ($p|type=="number" and .>0 and .<=$limit)),deployment_approved:false}' \
+  "$dir/prime.json" "$dir/validation.json" > "$dir/result.json"
+jq -e '.passed' "$dir/result.json"

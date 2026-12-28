@@ -14,6 +14,25 @@ from starport_eval.schema import GateCheckResult, GateSuiteResult
 
 
 def query_starport_observe(
+    starport_bin: Path, gateway_dir: Path, after: int = 0, *, last_only: bool = False,
+) -> list[dict[str, Any]]:
+    rows = []
+    for _ in range(100):
+        page = _observe_page(starport_bin, gateway_dir, after)
+        for row in page:
+            if row["id"] != after + 1:
+                raise ValueError("non-contiguous Starport observation cursor")
+            after += 1
+        if last_only:
+            rows = page[-1:] or rows
+        else:
+            rows.extend(page)
+        if len(page) < 10000:
+            return rows
+    raise ValueError("observation budget exhausted, use an isolated benchmark database")
+
+
+def _observe_page(
     starport_bin: Path,
     gateway_dir: Path,
     after: int = 0,
@@ -70,7 +89,10 @@ def summarize_observe_rows(
     if expected_requests is not None:
         audit["expected_requests"] = expected_requests
         audit["request_count_match"] = len(rows) == expected_requests
-        audit["parity_ok"] = audit["parity_ok"] and audit["request_count_match"]
+        unobserved = expected_requests - len(rows)
+        audit["unobserved"] = unobserved
+        failure_budget = expected_requests - expected_status_200 if expected_status_200 is not None else 0
+        audit["parity_ok"] = audit["parity_ok"] and 0 <= unobserved <= failure_budget
     if expected_prompt_tokens is not None:
         audit["expected_prompt_tokens"] = expected_prompt_tokens
         audit["prompt_token_delta"] = prompt_sum - expected_prompt_tokens
@@ -134,11 +156,8 @@ async def run_gate_suite(
 
     observe_cursor = 0
     if starport_bin and starport_gateway_dir:
-        try:
-            existing = query_starport_observe(starport_bin, starport_gateway_dir, after=0)
-            observe_cursor = max((int(r["id"]) for r in existing), default=0)
-        except Exception:
-            observe_cursor = 0
+        existing = query_starport_observe(starport_bin, starport_gateway_dir, after=0, last_only=True)
+        observe_cursor = max((int(r["id"]) for r in existing), default=0)
 
     # 1. Unauthenticated rejection
     if require_auth:

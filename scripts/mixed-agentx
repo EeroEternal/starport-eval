@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+if (( $# < 8 )); then
+    echo 'Usage: mixed-agentx HTTPS_BASE_V1 CA_FILE KEY_FILE BIN GATEWAY_DIR NEW_DIR MODEL MODEL [...]' >&2
+    exit 2
+fi
+base=$1
+ca=$2
+key=$3
+bin=$(realpath "$4")
+gw=$5
+dir=$6
+shift 6
+mkdir -- "$dir"
+printf '%s\n' "$@" | jq -Rse 'split("\n")[:-1] | length>1 and all(.[];length>0) and (unique|length)==length' >/dev/null
+observe() { (cd "$gw" && "$bin" observe --after "$1"); }
+cursor=0
+while :; do
+    observe "$cursor" > "$dir/cursor"
+    len=$(wc -l < "$dir/cursor")
+    if (( len == 0 )); then break; fi
+    next=$(tail -1 "$dir/cursor" | jq -er .id)
+    (( next == cursor + len ))
+    cursor=$next
+    if (( len < 10000 )); then break; fi
+done
+rm "$dir/cursor"
+printf "%s\n" "$cursor" > "$dir/start.cursor"
+pids=()
+index=0
+for model in "$@";do
+    index=$((index+1))
+    starport-eval agentx --base-url "$base" --ca-file "$ca" --key-file "$key" --model "$model" \
+        --label "mixed-$index" --profile quick --concurrencies 2 --sessions-per-lane 8 --delay-scale 0 \
+        --seed "${SEED:-4421}" --output "$dir/$index.json" >"$dir/$index.log" 2>&1 &
+    pids+=("$!")
+done
+status=0
+for pid in "${pids[@]}";do wait "$pid" || status=1;done
+observe "$cursor" >"$dir/rows.jsonl"
+for ((i=1; i<=index; i++)); do
+    if [[ ! -s $dir/$i.json ]]; then
+        echo "Missing model receipt $i, see $dir/$i.log" >&2
+        exit 1
+    fi
+done
+"$(dirname "$0")/mixed-audit" "$dir" "$cursor" "$index" > "$dir/audit.json"
+jq -e 'all(.[];.metering and .complete)' "$dir/audit.json"
+exit "$status"

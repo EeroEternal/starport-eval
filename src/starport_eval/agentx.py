@@ -508,11 +508,8 @@ async def run_agentx_sweep(
 
     observe_cursor = 0
     if starport_bin and starport_gateway_dir:
-        try:
-            existing = query_starport_observe(starport_bin, starport_gateway_dir, after=0)
-            observe_cursor = max((int(r["id"]) for r in existing), default=0)
-        except Exception:
-            observe_cursor = 0
+        existing = query_starport_observe(starport_bin, starport_gateway_dir, after=0, last_only=True)
+        observe_cursor = max((int(r["id"]) for r in existing), default=0)
 
     points: list[AgentXPointResult] = []
     for c in concs:
@@ -546,6 +543,13 @@ async def run_agentx_sweep(
                 expected_prompt_tokens=sum(p.total_prompt_tokens for p in points),
                 expected_completion_tokens=sum(p.total_completion_tokens for p in points),
             )
+            if observe_audit["parity_ok"] and observe_audit["request_count_match"]:
+                start = 0
+                for index, point in enumerate(points):
+                    end = start + point.total_turns
+                    counts = Counter(row["replica"] for row in obs_rows[start:end])
+                    points[index] = replace(point, replica_requests=dict(counts))
+                    start = end
         except Exception as exc:
             observe_audit = {"parity_ok": False, "error": str(exc)}
 

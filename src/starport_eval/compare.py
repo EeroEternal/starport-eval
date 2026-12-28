@@ -60,9 +60,12 @@ def score_receipt(
         if agentx.observe_audit is not None and not agentx.observe_audit.get("parity_ok"):
             hard_fail = True
             findings.append(VerdictFinding(severity="fail", category="metering", message="AgentX usage audit failed."))
-        if agentx.observe_audit and agentx.observe_audit.get("status_200_rows") != agentx.observe_audit.get("rows"):
+        if agentx.observe_audit and (
+            agentx.observe_audit.get("status_200_rows") != agentx.observe_audit.get("rows")
+            or agentx.observe_audit.get("request_count_match") is False
+        ):
             hard_fail = True
-            findings.append(VerdictFinding(severity="fail", category="reliability", message="AgentX recorded non-200 responses."))
+            findings.append(VerdictFinding(severity="fail", category="reliability", message="AgentX recorded non-200 responses or unmatched requests."))
         max_err = max(p.error_rate for p in agentx.points)
         total_incomplete = sum(p.incomplete_streams for p in agentx.points)
         total_413 = sum(p.payload_limit_rejects for p in agentx.points)

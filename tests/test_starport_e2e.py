@@ -63,6 +63,7 @@ async def test_real_starport_full_e2e() -> None:
             )
             assert len(ax_gw.points) == 2
             for pt in ax_gw.points:
+                assert pt.replica_requests and sum(pt.replica_requests.values()) == pt.total_turns
                 assert pt.error_rate == 0.0
                 assert pt.incomplete_streams == 0
                 assert pt.observed_cache_hit_rate is not None

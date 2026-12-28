@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if (( $# != 3 )); then
+    echo 'Usage: mixed-audit RUN_DIR START_CURSOR MODEL_COUNT' >&2
+    exit 2
+fi
+dir=$1
+jq -es --argjson cursor "$2" --argjson expected "$3" --slurpfile rows "$dir/rows.jsonl" '
+  if $expected<2 or length!=$expected or ($rows|length)>=10000 or
+      ($rows|map(.id))!=[range($cursor+1;$cursor+1+($rows|length))] or
+      any($rows[];.schema!="starport.v1" or (.status|type!="number")) or
+      (map(.target.model)|unique|length)!=$expected or
+      any(.[];.schema!="starport.eval.v1" or (.agentx.points|length)!=1) or
+      (($rows|map(.model)|unique)-map(.target.model)|length)>0
+  then error("invalid mixed observation window") end |
+  map(.target.model as $model | [$rows[]|select(.model==$model)] as $r |
+      [$r[]|select(.status==200)] as $ok | .agentx.points[0] |
+      {model:$model,requests:.total_turns,observations:($r|length),statuses:.status_counts,
+       throughput:.output_tok_s,p95_ms:.ttft_all_ms.p95,
+       unobserved:(.total_turns-($r|length)),
+       metering:((.status_counts|add)==.total_turns and ($r|length)<=.total_turns and (.status_counts["200"]//0)==($ok|length) and
+           all($ok[];(.prompt|type=="number" and .>=0) and (.completion|type=="number" and .>=0))
+           and .total_prompt_tokens==([$ok[].prompt]|add//0)
+           and .total_completion_tokens==([$ok[].completion]|add//0)),
+       complete:(.failed_turns==0 and .incomplete_streams==0 and .sessions_completed==.sessions_started
+           and .sessions_started==16 and .total_turns>0 and .status_counts=={"200":.total_turns}
+           and .total_turns==($r|length) and ($r|length)==($ok|length))})' "$dir"/[0-9]*.json

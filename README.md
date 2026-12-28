@@ -195,13 +195,19 @@ Do not infer token loss or billable usage from a row-count gap alone.
 Run `scripts/paired-agentx NEW_DIR 11,12 16,18,20 ./driver settings.json`.
 Supply an executable that receives `ARM SEED LANES_CSV RECEIPT_PATH`, selects
 the corresponding isolated gateway and writes one AgentX JSON receipt there.
-It should exit nonzero on failure. Seeds must be distinct. Both arm order
-and lane order reverse on alternate seeds. The runner checks matching targets,
+It should exit nonzero on failure. Supply at least two distinct seeds and
+one or more distinct lane counts. On alternate seeds the runner reverses
+both arm and lane order. The runner checks matching targets,
 profiles, session counts, requested seeds, lanes and metering parity. A failure
 leaves the partial directory in place. Use a fresh directory to repeat.
 
 Optional settings describe **externally provisioned** identical replicas.
 They label the experiment and do not configure or verify the server.
+Before launching the driver, the runner checks that each arm uses a positive
+integer draft length, a boolean pressure flag and a step from the strictly
+increasing positive integer grid.
+A failed turn, incomplete stream, unfinished session, non-200 response or
+request-count mismatch prevents completion even if token totals match.
 
 ```json
 {"steps":[4096,6144,8192],

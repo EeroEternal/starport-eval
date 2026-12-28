@@ -10,15 +10,24 @@ driver=$4
 [[ -x $driver ]]
 numbers() {
     [[ $1 =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || return 1
-    jq -en --arg s "$1" '$s|split(",")|length as $n|$n>1 and (unique|length)==$n and all(.[];tonumber<=2147483647)' >/dev/null
+    jq -en --arg s "$1" --argjson min "$2" '$s|split(",")|length as $n|$n>=$min and (unique|length)==$n and all(.[];tonumber<=2147483647)' >/dev/null
 }
-numbers "$2"
-numbers "$3"
+numbers "$2" 2
+numbers "$3" 1
 IFS=, read -ra seeds <<<"$2"
 reverse=$(jq -nr --arg lanes "$3" '$lanes|split(",")|reverse|join(",")')
 mkdir -- "$out"
 if (( $# == 5 )); then
-    jq -es 'if length==1 and (.[0]|.control!=.candidate and (.steps|type=="array") and ([.control,.candidate]|all(type=="object"))) then .[0] else error("invalid settings") end' "$5" >"$out/settings.json"
+    jq -es '
+      def positive: type=="number" and .>0 and .<2147483648 and .==floor;
+      def valid($steps):
+        type=="object" and keys==["draft","pressure","step"] and
+        (.step|positive) and (.draft|positive) and (.pressure|type=="boolean") and
+        (.step as $step|$steps|index($step)!=null);
+      if length==1 and (.[0]|.steps as $steps |
+         ($steps|type=="array" and length>0 and all(.[];positive) and unique==.) and
+         .control!=.candidate and ([.control,.candidate]|all(valid($steps))))
+      then .[0] else error("invalid paired settings or step grid") end' "$5" >"$out/settings.json"
 fi
 for index in "${!seeds[@]}"; do
     seed=${seeds[$index]}
@@ -35,9 +44,13 @@ for index in "${!seeds[@]}"; do
           length==1 and (.[0] | .schema=="starport.eval.v1" and .agentx.seed==$seed and
             ([.target.model,.target.hardware,.target.stack_layer,.agentx.profile]|all(named)) and
             (.target.replicas|positive) and (.agentx.delay_scale|type=="number" and .>=0) and
-            all(.agentx.points[];.sessions_started|positive) and
+            all(.agentx.points[];(.sessions_started|positive) and
+              .sessions_completed==.sessions_started and .failed_turns==0 and
+              .incomplete_streams==0 and (.total_turns|positive) and
+              .status_counts=={"200":.total_turns}) and
             [.agentx.points[].concurrency]==($lanes|split(",")|map(tonumber)) and
-            .agentx.observe_audit.parity_ok==true)' "$file" >/dev/null
+            .agentx.observe_audit.parity_ok==true and
+            .agentx.observe_audit.request_count_match==true)' "$file" >/dev/null
         id=$(sha256sum <"$file"|cut -d" " -f1)
         jq -c --arg id "$id" --arg arm "$arm" --arg file "$name.json" '
           {id:$id,arm:$arm,file:$file,seed:.agentx.seed,workload:{

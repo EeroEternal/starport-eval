@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+if (( $# != 4 && $# != 5 )); then
+    echo 'Usage: paired-agentx NEW_DIR SEEDS_CSV LANES_CSV DRIVER [SETTINGS.json]' >&2
+    exit 2
+fi
+out=$1
+driver=$4
+[[ -x $driver ]]
+numbers() {
+    [[ $1 =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || return 1
+    jq -en --arg s "$1" '$s|split(",")|length as $n|$n>1 and (unique|length)==$n and all(.[];tonumber<=2147483647)' >/dev/null
+}
+numbers "$2"
+numbers "$3"
+IFS=, read -ra seeds <<<"$2"
+reverse=$(jq -nr --arg lanes "$3" '$lanes|split(",")|reverse|join(",")')
+mkdir -- "$out"
+if (( $# == 5 )); then
+    jq -es 'if length==1 and (.[0]|.control!=.candidate and (.steps|type=="array") and ([.control,.candidate]|all(type=="object"))) then .[0] else error("invalid settings") end' "$5" >"$out/settings.json"
+fi
+for index in "${!seeds[@]}"; do
+    seed=${seeds[$index]}
+    arms=(control candidate)
+    lanes=$3
+    if ((index % 2)); then arms=(candidate control); lanes=$reverse; fi
+    for arm in "${arms[@]}"; do
+        name="$seed-$arm"
+        file="$out/$name.json"
+        "$driver" "$arm" "$seed" "$lanes" "$file"
+        jq -es --argjson seed "$seed" --arg lanes "$lanes" '
+          def positive: type=="number" and .>0 and .==floor;
+          def named: type=="string" and length>0;
+          length==1 and (.[0] | .schema=="starport.eval.v1" and .agentx.seed==$seed and
+            ([.target.model,.target.hardware,.target.stack_layer,.agentx.profile]|all(named)) and
+            (.target.replicas|positive) and (.agentx.delay_scale|type=="number" and .>=0) and
+            all(.agentx.points[];.sessions_started|positive) and
+            [.agentx.points[].concurrency]==($lanes|split(",")|map(tonumber)) and
+            .agentx.observe_audit.parity_ok==true)' "$file" >/dev/null
+        id=$(sha256sum <"$file"|cut -d" " -f1)
+        jq -c --arg id "$id" --arg arm "$arm" --arg file "$name.json" '
+          {id:$id,arm:$arm,file:$file,seed:.agentx.seed,workload:{
+            target:(.target|{model,hardware,replicas,stack_layer}),
+            profile:.agentx.profile,delay_scale:.agentx.delay_scale,
+            points:[.agentx.points[]|[.concurrency,.sessions_started]]}}' "$file" >>"$out/runs.jsonl"
+    done
+    jq -es '.[-1].workload==.[-2].workload' "$out/runs.jsonl" >/dev/null
+done
+jq -es 'map(.workload|.points|=sort)|unique|length==1' "$out/runs.jsonl" >/dev/null
+if (( $# == 5 )); then
+    jq -s --slurpfile cfg "$out/settings.json" '{steps:$cfg[0].steps,runs:map({id,settings:$cfg[0][.arm]})}' "$out/runs.jsonl" >"$out/campaign.json"
+fi
+touch "$out/complete"

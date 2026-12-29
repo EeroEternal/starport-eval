@@ -195,13 +195,19 @@ Do not infer token loss or billable usage from a row-count gap alone.
 Run `scripts/paired-agentx NEW_DIR 11,12 16,18,20 ./driver settings.json`.
 Supply an executable that receives `ARM SEED LANES_CSV RECEIPT_PATH`, selects
 the corresponding isolated gateway and writes one AgentX JSON receipt there.
-It should exit nonzero on failure. Seeds must be distinct. Both arm order
-and lane order reverse on alternate seeds. The runner checks matching targets,
+It should exit nonzero on failure. Supply at least two distinct seeds and
+one or more distinct lane counts. On alternate seeds the runner reverses
+both arm and lane order. The runner checks matching targets,
 profiles, session counts, requested seeds, lanes and metering parity. A failure
 leaves the partial directory in place. Use a fresh directory to repeat.
 
 Optional settings describe **externally provisioned** identical replicas.
 They label the experiment and do not configure or verify the server.
+Before launching the driver, the runner checks that each arm uses a positive
+integer draft length, a boolean pressure flag and a step from the strictly
+increasing positive integer grid.
+A failed turn, incomplete stream, unfinished session, non-200 response or
+request-count mismatch prevents completion even if token totals match.
 
 ```json
 {"steps":[4096,6144,8192],
@@ -213,3 +219,25 @@ Archive the exact receipt bytes with their engine samples via Evolith
 `scripts/starport-wave`. After `complete` appears, pass the generated
 `campaign.json` to `scripts/starport-next`. Completion means the pair ran,
 not that it met performance or quality requirements.
+
+### Timing a single concurrency point
+
+On a dedicated gateway with timing support, record the latest observation ID
+before one AgentX point, then save `starport timing --after ID` from the same
+gateway after the run. Collect per-replica counters with `scripts/sample-engine`
+using the same replica order as AgentX. Run
+`scripts/phase-summary RECEIPT TIMING_JSONL SAMPLE_DIR` for a window with
+complete streamed output. The cursor range must fit one 10000-row page.
+An idle replica requires zero steps and zero measured durations. At least one replica must be active.
+Queue time is removed per request before computing P95. Gateway timing starts
+after authentication, while AgentX measures client latency. Step times are
+aggregate wall time across replicas. Mixed steps are separate and never
+charged to both prefill and decode. Old engines without these counters still
+support sampling but cannot provide a phase summary.
+
+For a batch-dependent draft trial, add a strictly increasing
+`"batch_thresholds":[4,6,8]` grid to paired settings and
+`"high_batch":{"threshold":6,"tokens":2}` to a draft-3 candidate.
+Configure the driver to launch that arm with
+`--spec-high-batch-threshold 6 --spec-high-batch-tokens 2`.
+Use a common model, backend, method and version across the pair.

@@ -5,16 +5,22 @@ d=$(mktemp -d)
 trap 'rm -rf -- "$d"' EXIT
 cat >"$d/driver" <<'DRIVER'
 #!/usr/bin/env bash
+if [[ -n ${MARKER:-} ]]; then touch "$MARKER"; fi
 jq -n --argjson seed "$2" --arg lanes "$3" --arg arm "$1" --arg mode "${MODE:-}" '
 {schema:"starport.eval.v1",target:{model:(if $mode=="wrong" then $arm else "m" end),hardware:"x",replicas:2,stack_layer:"edge"},
- agentx:{seed:$seed,profile:"quick",delay_scale:0,observe_audit:{parity_ok:($mode!="audit")},
- points:[$lanes|split(",")[]|{concurrency:tonumber,sessions_started:2}]}}' >"$4"
+ agentx:{seed:$seed,profile:"quick",delay_scale:0,
+ observe_audit:{parity_ok:($mode!="audit"),request_count_match:($mode!="missing")},
+ points:[$lanes|split(",")[]|{concurrency:tonumber,sessions_started:2,
+   sessions_completed:(if $mode=="unfinished" then 1 else 2 end),
+   failed_turns:(if $mode=="failure" then 1 else 0 end),
+   incomplete_streams:(if $mode=="stream" then 1 else 0 end),
+   total_turns:2,status_counts:(if $mode=="http" then {"200":1,"503":1} else {"200":2} end)}]}}' >"$4"
 DRIVER
 chmod +x "$d/driver"
 run() { scripts/paired-agentx "$d/$1" "$2" 3,5 "$d/driver"; }
 run good 1,2
 jq -es 'map(.arm)==["control","candidate","candidate","control"] and .[2].workload.points[0][0]==5' "$d/good/runs.jsonl"
-for mode in wrong audit; do
+for mode in wrong audit missing failure unfinished stream http; do
     if MODE=$mode run "$mode" 1,2; then exit 1; fi
     test ! -e "$d/$mode/complete"
 done
@@ -22,3 +28,24 @@ if run duplicate 1,1 || run good 1,2; then exit 1; fi
 echo '{"steps":[32,64],"control":{"step":32,"pressure":false,"draft":3},"candidate":{"step":64,"pressure":false,"draft":3}}' >"$d/config"
 scripts/paired-agentx "$d/manifest" 1,2 3,5 "$d/driver" "$d/config"
 jq -e '(.runs|map(.settings.step))==[32,64,64,32] and all(.runs[];.id|length==64)' "$d/manifest/campaign.json"
+scripts/paired-agentx "$d/one-lane" 1,2 8 "$d/driver"
+test -e "$d/one-lane/complete"
+if run one-seed 1; then exit 1; fi
+for invalid in '.batch_threshold=[2]' '.steps=[]' '.steps=[64,32]' '.steps=[32,32,64]' '.steps=[0,32,64]' \
+    '.steps=[32,64,2147483648]' '.steps=[32,64,64.1]' '.control.step=128' '.control.step=[32]' \
+    '.candidate.pressure=1' '.candidate.draft=0' 'del(.candidate.step)' \
+    '.control.extra=42' '.control=.candidate'; do
+    jq "$invalid" "$d/config" >"$d/bad"
+    dir=$(mktemp -d "$d/test.XXXXXX")
+    if MARKER="$d/called" scripts/paired-agentx "$dir/out" 1,2 8 "$d/driver" "$d/bad"; then exit 1; fi
+    test ! -e "$d/called"
+done
+jq '.batch_thresholds=[2,4,8]|.candidate.high_batch={threshold:4,tokens:2}' "$d/config" >"$d/adaptive"
+scripts/paired-agentx "$d/dynamic" 1,2 8 "$d/driver" "$d/adaptive"
+jq -e '.batch_thresholds==[2,4,8] and .runs[1].settings.high_batch.tokens==2' "$d/dynamic/campaign.json"
+for invalid in '.candidate.high_batch.tokens=3' '.candidate.high_batch.threshold=1' '.batch_thresholds=[2,2]';do
+    jq "$invalid" "$d/adaptive" >"$d/bad"
+    dir=$(mktemp -d "$d/grid.XXXXXX")
+    if MARKER="$d/called" scripts/paired-agentx "$dir/out" 1,2 8 "$d/driver" "$d/bad";then exit 1;fi
+    test ! -e "$d/called"
+done

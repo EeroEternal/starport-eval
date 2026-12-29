@@ -34,6 +34,7 @@ if run one-seed 1; then exit 1; fi
 for invalid in '.batch_threshold=[2]' '.steps=[]' '.steps=[64,32]' '.steps=[32,32,64]' '.steps=[0,32,64]' \
     '.steps=[32,64,2147483648]' '.steps=[32,64,64.1]' '.control.step=128' '.control.step=[32]' \
     '.candidate.pressure=1' '.candidate.draft=0' 'del(.candidate.step)' \
+    '.candidate.pressure_ties=false' '.candidate.pressure_ties=true|.candidate.pressure=true' \
     '.control.extra=42' '.control=.candidate'; do
     jq "$invalid" "$d/config" >"$d/bad"
     dir=$(mktemp -d "$d/test.XXXXXX")
@@ -49,3 +50,6 @@ for invalid in '.candidate.high_batch.tokens=3' '.candidate.high_batch.threshold
     if MARKER="$d/called" scripts/paired-agentx "$dir/out" 1,2 8 "$d/driver" "$d/bad";then exit 1;fi
     test ! -e "$d/called"
 done
+jq '.candidate=.control|.candidate.pressure_ties=true' "$d/config" >"$d/ties"
+scripts/paired-agentx "$d/tied" 1,2 8 "$d/driver" "$d/ties"
+jq -e '[.runs[].settings|has("pressure_ties")]==[false,true,true,false]' "$d/tied/campaign.json"

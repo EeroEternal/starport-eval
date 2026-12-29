@@ -241,3 +241,11 @@ For a batch-dependent draft trial, add a strictly increasing
 Configure the driver to launch that arm with
 `--spec-high-batch-threshold 6 --spec-high-batch-tokens 2`.
 Use a common model, backend, method and version across the pair.
+
+### First-token tie experiments
+
+For a gateway configured with `first_token_ties`, label the matching arm
+with `"pressure":false,"pressure_ties":true`. Omit `pressure_ties` for other
+policies. Paired AgentX rejects ambiguous labels before starting the driver.
+Settings record the experiment. The driver remains responsible for applying
+the selected policy to the target model.

@@ -161,6 +161,16 @@ sums their interval deltas. `spec_mixed_staged` counts staged mixed plans and
 Neither counts rejected attempts or establishes worker completion. Older
 engines omit both fields. Partial coverage fails the summary.
 
+When XEngine reports first-token timing, phase-summary requires all replicas
+to report it. The sorted nonzero split counts must match the sorted gateway
+request counts. Idle replicas must have zero deltas. This checks coverage
+without assuming gateway names identify the order of engine ports.
+`first_schedule_wait_mean_ms` measures scheduler permit to the start of
+the first admitting step. `schedule_to_first_token_mean_ms` includes all
+remaining work up to the first generated token, including batch waits and
+prefill. Both are request-weighted means across the window. They cannot be
+subtracted from client P95 or used to infer individual kernel durations.
+
 Entire speculative decoding or APC metric groups may be absent when disabled.
 A partial group or change in capabilities during a point fails collection.
 AgentX reports request counts by replica per point after successful observation

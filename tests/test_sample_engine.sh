@@ -17,6 +17,12 @@ case "${!#}" in
         ms=0
         steps=0
         if [[ -f $marker && ${!#} == *:8001/* ]]; then ms=$duration; steps=$delta; fi
+        if [[ -n ${plans:-} ]];then
+            value=11
+            if [[ $steps -gt 0 ]];then value=$plans;fi
+            printf '{"prefill_steps":0,"decode_steps":%s,"step_duration_ms_total":%s,"prefill_only_us_total":0,"decode_only_us_total":%s,"mixed_step_us_total":0,"spec_mixed_staged_total":%s,"spec_mixed_decode_fallback_total":3}\n' "$steps" "$ms" "$((ms*1000))" "$value"
+            exit 0
+        fi
         if [[ -n ${phase:-} ]];then
             printf '{"prefill_steps":0,"decode_steps":%s,"step_duration_ms_total":%s,"prefill_only_us_total":0,"decode_only_us_total":%s,"mixed_step_us_total":0}\n' "$steps" "$ms" "$((ms*phase))"
             exit 0
@@ -38,3 +44,8 @@ if run inconsistent 0 1; then exit 1; fi
 phase=1000 run timed 10 2
 jq -e '.decode_only_us==10000 and .prefill_only_us==0 and .mixed_step_us==0' "$d/timed/0.steps.json"
 if phase=999 run mismatch 10 2; then exit 1; fi
+plans=12 run counted 10 2
+jq -e '.spec_mixed_staged==1 and .spec_mixed_decode_fallback==0' "$d/counted/0.steps.json"
+if plans=10 run reset 10 2; then exit 1; fi
+if plans=11.5 run fractional 10 2; then exit 1; fi
+if plans=null run missing 10 2; then exit 1; fi

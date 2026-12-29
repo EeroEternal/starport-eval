@@ -20,6 +20,12 @@ def decisions:
                     changed:map(select(.=="changed"))|length}}
   else error("mixed or invalid tie decision coverage") end;
 def times: [.prefill_only_us,.decode_only_us,.mixed_step_us];
+def plans:
+  if all(.[]; (has("spec_mixed_staged") or has("spec_mixed_decode_fallback"))|not) then {}
+  elif all(.[]; (.spec_mixed_staged|uint) and (.spec_mixed_decode_fallback|uint)) then
+    {spec_mixed_staged:map(.spec_mixed_staged)|add,
+     spec_mixed_decode_fallback:map(.spec_mixed_decode_fallback)|add}
+  else error("incomplete speculative mixed plan coverage") end;
 . as $steps | $receipt[0] as $r | $r.agentx.observe_audit as $audit | $r.agentx.points[0] as $p |
 if ($receipt|length)!=1 or $r.schema!="starport.eval.v1" or ($r.agentx.points|length)!=1 or
    ($audit.last_id|uint|not) or ($p.total_turns|uint|not) or $p.total_turns==0 or $p.status_counts!={"200":$p.total_turns} or
@@ -49,4 +55,4 @@ then error("missing or inconsistent step durations") else . end |
  prefill_ms:(map(.prefill_only_us)|add/1000),decode_ms:(map(.decode_only_us)|add/1000),
  mixed_ms:(map(.mixed_step_us)|add/1000),output:$p.output_tok_s,
  cold:$p.ttft_cold_ms.p95,overall:$p.ttft_all_ms.p95,subagent:$p.ttft_subagent_ms.p95,
- warm:$p.ttft_warm_ms.p95,tpot:$p.tpot_ms.p95} + ($rows|decisions)' "${steps[@]}"
+ warm:$p.ttft_warm_ms.p95,tpot:$p.tpot_ms.p95} + ($rows|decisions) + plans' "${steps[@]}"

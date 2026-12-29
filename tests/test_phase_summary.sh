@@ -40,7 +40,12 @@ mv "$dir/original" "$dir/0.steps.json"
 jq '.target.replicas=2 | .agentx.points[0].xengine += [{idle:true}]' "$dir/receipt" >"$dir/partial"
 echo '{"prefill_only_us":0,"decode_only_us":0,"mixed_step_us":0,"step_ms":0,"prefill_steps":0,"decode_steps":0}' >"$dir/1.steps.json"
 scripts/phase-summary "$dir/partial" "$dir/rows" "$dir" | jq -e '.prefill_ms==12 and .mixed_ms==3'
-for field in decode_steps prefill_steps step_ms mixed_step_us; do
+for i in 0 1; do
+    jq -c ".spec_mixed_staged=0 | .spec_mixed_decode_fallback=0" "$dir/$i.steps.json" >"$dir/counts"
+    mv "$dir/counts" "$dir/$i.steps.json"
+done
+scripts/phase-summary "$dir/partial" "$dir/rows" "$dir" | jq -e ".spec_mixed_staged==0 and .spec_mixed_decode_fallback==0"
+for field in decode_steps prefill_steps step_ms mixed_step_us spec_mixed_staged spec_mixed_decode_fallback; do
     sed "s/\"$field\":0/\"$field\":1/" "$dir/1.steps.json" >"$dir/bad"
     mv "$dir/1.steps.json" "$dir/valid"
     mv "$dir/bad" "$dir/1.steps.json"

@@ -74,7 +74,8 @@ for idx in "${!ports[@]}"; do
         if any(($plans[], $durations[]);. < 0) or
            (($durations|length)>0 and (([$durations[]]|add) - (.step_ms*1000|round)|fabs)>1) or
            .step_ms<0 or .prefill_steps<0 or .decode_steps<0 or
-           (.step_ms==0 and (.prefill_steps!=0 or .decode_steps!=0))
+           (.step_ms==0 and (.prefill_steps!=0 or .decode_steps!=0 or
+             (.spec_mixed_staged//0)!=0 or (.spec_mixed_decode_fallback//0)!=0))
         then error("reset or inconsistent steps") else . end' \
         "$dir/$idx.before" "$dir/$idx.after" >"$dir/$idx.steps.json"
     jq -Rsc 'split("\n")|map(select(length>0)|split(" ")|map(tonumber))|

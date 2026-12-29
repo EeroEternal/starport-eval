@@ -20,6 +20,7 @@ case "${!#}" in
         if [[ -n ${plans:-} ]];then
             value=11
             if [[ $steps -gt 0 ]];then value=$plans;fi
+            if [[ -f $marker && ${!#} == *:8002/* ]];then value=${idle_plans:-11};fi
             printf '{"prefill_steps":0,"decode_steps":%s,"step_duration_ms_total":%s,"prefill_only_us_total":0,"decode_only_us_total":%s,"mixed_step_us_total":0,"spec_mixed_staged_total":%s,"spec_mixed_decode_fallback_total":3}\n' "$steps" "$ms" "$((ms*1000))" "$value"
             exit 0
         fi
@@ -49,3 +50,4 @@ jq -e '.spec_mixed_staged==1 and .spec_mixed_decode_fallback==0' "$d/counted/0.s
 if plans=10 run reset 10 2; then exit 1; fi
 if plans=11.5 run fractional 10 2; then exit 1; fi
 if plans=null run missing 10 2; then exit 1; fi
+if plans=12 idle_plans=12 run idleplan 10 2; then exit 1; fi

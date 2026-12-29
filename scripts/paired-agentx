@@ -38,10 +38,10 @@ if (( $# == 5 )); then
          (if has("pressure_thresholds") then .pressure_thresholds else [] end) as $levels |
          (if has("batch_thresholds") then .batch_thresholds else [] end) as $grid |
          ($levels|type=="array" and all(.[];positive and .<100) and unique==.) and
+         ($steps|type=="array" and length>0 and all(.[];positive) and unique==.) and
          ($mixed|type=="array" and all(.[];positive) and unique==.) and ($mixed[-1]<=$steps[-1]) and
          (del(.batch_thresholds,.pressure_thresholds,.spec_mixed_grid)|keys==["candidate","control","steps"]) and
          ($grid|type=="array" and all(.[];positive) and unique==.) and
-         ($steps|type=="array" and length>0 and all(.[];positive) and unique==.) and
          .control!=.candidate and ([.control,.candidate]|all(valid($steps;$grid;$levels;$mixed))))
       then .[0] else error("invalid paired settings or step grid") end' "$5" >"$out/settings.json"
 fi

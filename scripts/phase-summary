@@ -41,7 +41,8 @@ if length!=$r.target.replicas or ($p.xengine|length)!=length or
    all($p.xengine[]; .idle==true) or
    any(range(length); . as $i | $p.xengine[$i] as $engine |
      if $engine=={"idle":true} then
-        ($steps[$i] | .step_ms!=0 or (times|add)!=0 or .prefill_steps!=0 or .decode_steps!=0)
+        ($steps[$i] | .step_ms!=0 or (times|add)!=0 or .prefill_steps!=0 or .decode_steps!=0 or
+          (.spec_mixed_staged//0)!=0 or (.spec_mixed_decode_fallback//0)!=0)
      else
         ($engine|has("idle")) or ($engine.step_duration_seconds_total|type!="number" or .<=0) or
         (($steps[$i].step_ms-$engine.step_duration_seconds_total*1000)|fabs)>0.01

@@ -24,7 +24,14 @@ if ($receipt|length)!=1 or $r.schema!="starport.eval.v1" or ($r.agentx.points|le
 then error("unmatched or incomplete single-point timing window") else . end |
 if length!=$r.target.replicas or ($p.xengine|length)!=length or
    any(.[]; (.step_ms|type!="number" or .<0) or (times|all(uint)|not) or ((times|add)-(.step_ms*1000|round)|fabs)>1) or
-   any(range(length);. as $i| (($steps[$i].step_ms-$p.xengine[$i].step_duration_seconds_total*1000)|fabs)>0.01)
+   all($p.xengine[]; .idle==true) or
+   any(range(length); . as $i | $p.xengine[$i] as $engine |
+     if $engine=={"idle":true} then
+        ($steps[$i] | .step_ms!=0 or (times|add)!=0 or .prefill_steps!=0 or .decode_steps!=0)
+     else
+        ($engine|has("idle")) or ($engine.step_duration_seconds_total|type!="number" or .<=0) or
+        (($steps[$i].step_ms-$engine.step_duration_seconds_total*1000)|fabs)>0.01
+     end)
 then error("missing or inconsistent step durations") else . end |
 {label:$r.target.label,lanes:$p.concurrency,requests:$p.total_turns,
  queued:($rows|map(select(.queue_us!=null))|length),

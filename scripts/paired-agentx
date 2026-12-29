@@ -29,6 +29,7 @@ if (( $# == 5 )); then
         (.step as $step|$steps|index($step)!=null);
       if length==1 and (.[0]|.steps as $steps |
          (if has("batch_thresholds") then .batch_thresholds else [] end) as $grid |
+         (del(.batch_thresholds)|keys==["candidate","control","steps"]) and
          ($grid|type=="array" and all(.[];positive) and unique==.) and
          ($steps|type=="array" and length>0 and all(.[];positive) and unique==.) and
          .control!=.candidate and ([.control,.candidate]|all(valid($steps;$grid))))

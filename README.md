@@ -228,6 +228,7 @@ gateway after the run. Collect per-replica counters with `scripts/sample-engine`
 using the same replica order as AgentX. Run
 `scripts/phase-summary RECEIPT TIMING_JSONL SAMPLE_DIR` for a window with
 complete streamed output. The cursor range must fit one 10000-row page.
+An idle replica requires zero steps and zero measured durations. At least one replica must be active.
 Queue time is removed per request before computing P95. Gateway timing starts
 after authentication, while AgentX measures client latency. Step times are
 aggregate wall time across replicas. Mixed steps are separate and never

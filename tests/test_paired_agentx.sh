@@ -31,7 +31,7 @@ jq -e '(.runs|map(.settings.step))==[32,64,64,32] and all(.runs[];.id|length==64
 scripts/paired-agentx "$d/one-lane" 1,2 8 "$d/driver"
 test -e "$d/one-lane/complete"
 if run one-seed 1; then exit 1; fi
-for invalid in '.steps=[]' '.steps=[64,32]' '.steps=[32,32,64]' '.steps=[0,32,64]' \
+for invalid in '.batch_threshold=[2]' '.steps=[]' '.steps=[64,32]' '.steps=[32,32,64]' '.steps=[0,32,64]' \
     '.steps=[32,64,2147483648]' '.steps=[32,64,64.1]' '.control.step=128' '.control.step=[32]' \
     '.candidate.pressure=1' '.candidate.draft=0' 'del(.candidate.step)' \
     '.control.extra=42' '.control=.candidate'; do

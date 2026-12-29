@@ -16,6 +16,18 @@ JSON
 echo '{"prefill_only_us":12000,"decode_only_us":5000,"mixed_step_us":3000,"step_ms":20}' >"$dir/0.steps.json"
 summary(){ scripts/phase-summary "$dir/receipt" "$dir/rows" "$dir"; }
 summary |jq -e '.queued==1 and .queue_p95_ms==8 and .gateway_first_p95_ms==9 and .excluding_queue_p95_ms==5 and .prefill_ms==12'
+jq '.target.replicas=2 | .agentx.points[0].xengine += [{idle:true}]' "$dir/receipt" >"$dir/partial"
+echo '{"prefill_only_us":0,"decode_only_us":0,"mixed_step_us":0,"step_ms":0,"prefill_steps":0,"decode_steps":0}' >"$dir/1.steps.json"
+scripts/phase-summary "$dir/partial" "$dir/rows" "$dir" | jq -e '.prefill_ms==12 and .mixed_ms==3'
+for field in decode_steps prefill_steps step_ms mixed_step_us; do
+    sed "s/\"$field\":0/\"$field\":1/" "$dir/1.steps.json" >"$dir/bad"
+    mv "$dir/1.steps.json" "$dir/valid"
+    mv "$dir/bad" "$dir/1.steps.json"
+    if scripts/phase-summary "$dir/partial" "$dir/rows" "$dir" 2>"$dir/error"; then exit 1; fi
+    grep -q 'missing or inconsistent step durations' "$dir/error"
+    mv "$dir/valid" "$dir/1.steps.json"
+done
+rm "$dir/1.steps.json"
 sed -i 's/12000/13000/' "$dir/0.steps.json"
 if summary;then exit 1;fi
 sed -i 's/13000/12000/' "$dir/0.steps.json"

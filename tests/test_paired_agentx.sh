@@ -68,9 +68,10 @@ scripts/paired-agentx "$d/mixed-run" 1,2 8 "$d/driver" "$d/mixed"
 jq -e '.spec_mixed_grid==[16,48] and .runs[1].settings.spec_mixed_tokens==48' "$d/mixed-run/campaign.json"
 for change in '.spec_mixed_grid=[48,16]' '.spec_mixed_grid=[48,48]' '.spec_mixed_grid=[48,96]' \
     '.control.spec_mixed_tokens=48' '.candidate.spec_mixed_tokens=24' '.candidate.spec_mixed_tokens=[48]' \
-    'del(.spec_mixed_grid)' '.candidate.spec_mixed_tokens=null'; do
+    'del(.spec_mixed_grid)' '.candidate.spec_mixed_tokens=null' '.steps=64'; do
     jq "$change" "$d/mixed" >"$d/invalid"
     dir=$(mktemp -d "$d/test.XXXXXX")
-    if MARKER="$d/called" scripts/paired-agentx "$dir/out" 1,2 8 "$d/driver" "$d/invalid";then exit 1;fi
+    if MARKER="$d/called" scripts/paired-agentx "$dir/out" 1,2 8 "$d/driver" "$d/invalid" 2>"$d/error";then exit 1;fi
+    grep -q "invalid paired settings or step grid" "$d/error"
     test ! -e "$d/called"
 done

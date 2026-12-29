@@ -254,3 +254,10 @@ For conditional tie breaking, add a sorted, unique integer percentage grid
 such as `"pressure_thresholds":[40,50]` to the settings file and a matching
 `"pressure_at_percent":40` to the tie-only arm. Only 1 through 99 are valid.
 Record the actual pre-placement slot threshold configured on the gateway.
+
+With instrumented gateways, `scripts/phase-summary` includes `tie_decisions`
+for a complete single-policy timing window. Add `below` and `active` to
+recover the request count. `changed` is a subset of active placements whose
+selected replica differed from the ordinary choice on the same snapshot.
+The summary rejects partial or unknown decision coverage. If every decision
+is missing or null, it preserves the historical summary format.

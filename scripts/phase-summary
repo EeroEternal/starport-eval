@@ -11,6 +11,14 @@ for i in "${!steps[@]}"; do steps[$i]="$3/$i.steps.json"; done
 jq -es --slurpfile rows "$2" --slurpfile receipt "$1" '
 def uint: type=="number" and .>=0 and .==floor;
 def p95: sort | .[(length*0.95|ceil)-1];
+def decisions:
+  map(.tie_decision) |
+  if all(.[];.==null) then {}
+  elif all(.[];.=="below" or .=="unchanged" or .=="changed") then
+    {tie_decisions:{below:map(select(.=="below"))|length,
+                    active:map(select(.!="below"))|length,
+                    changed:map(select(.=="changed"))|length}}
+  else error("mixed or invalid tie decision coverage") end;
 def times: [.prefill_only_us,.decode_only_us,.mixed_step_us];
 . as $steps | $receipt[0] as $r | $r.agentx.observe_audit as $audit | $r.agentx.points[0] as $p |
 if ($receipt|length)!=1 or $r.schema!="starport.eval.v1" or ($r.agentx.points|length)!=1 or
@@ -41,4 +49,4 @@ then error("missing or inconsistent step durations") else . end |
  prefill_ms:(map(.prefill_only_us)|add/1000),decode_ms:(map(.decode_only_us)|add/1000),
  mixed_ms:(map(.mixed_step_us)|add/1000),output:$p.output_tok_s,
  cold:$p.ttft_cold_ms.p95,overall:$p.ttft_all_ms.p95,subagent:$p.ttft_subagent_ms.p95,
- warm:$p.ttft_warm_ms.p95,tpot:$p.tpot_ms.p95}' "${steps[@]}"
+ warm:$p.ttft_warm_ms.p95,tpot:$p.tpot_ms.p95} + ($rows|decisions)' "${steps[@]}"

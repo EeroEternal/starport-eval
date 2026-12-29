@@ -53,3 +53,13 @@ done
 jq '.candidate=.control|.candidate.pressure_ties=true' "$d/config" >"$d/ties"
 scripts/paired-agentx "$d/tied" 1,2 8 "$d/driver" "$d/ties"
 jq -e '[.runs[].settings|has("pressure_ties")]==[false,true,true,false]' "$d/tied/campaign.json"
+jq '.pressure_thresholds=[40,50]|.candidate.pressure_at_percent=40' "$d/ties" >"$d/threshold"
+scripts/paired-agentx "$d/load" 1,2 8 "$d/driver" "$d/threshold"
+jq -e '.pressure_thresholds==[40,50] and .runs[1].settings.pressure_at_percent==40' "$d/load/campaign.json"
+for change in '.pressure_thresholds=[40,100]' '.pressure_thresholds=[50,40]' '.pressure_thresholds=[40,40]' \
+    '.candidate.pressure_at_percent=[40]' 'del(.candidate.pressure_ties)' '.candidate.pressure_at_percent=30'; do
+    jq "$change" "$d/threshold" >"$d/invalid"
+    dir=$(mktemp -d "$d/test.XXXXXX")
+    if MARKER="$d/called" scripts/paired-agentx "$dir/out" 1,2 8 "$d/driver" "$d/invalid";then exit 1;fi
+    test ! -e "$d/called"
+done

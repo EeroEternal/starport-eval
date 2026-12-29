@@ -16,6 +16,18 @@ JSON
 echo '{"prefill_only_us":12000,"decode_only_us":5000,"mixed_step_us":3000,"step_ms":20}' >"$dir/0.steps.json"
 summary(){ scripts/phase-summary "$dir/receipt" "$dir/rows" "$dir"; }
 summary |jq -e '.queued==1 and .queue_p95_ms==8 and .gateway_first_p95_ms==9 and .excluding_queue_p95_ms==5 and .prefill_ms==12'
+cp "$dir/rows" "$dir/original"
+jq -c '.tie_decision=if .id==3 then "below" else "changed" end' "$dir/original" >"$dir/rows"
+summary | jq -e '.tie_decisions=={below:1,active:1,changed:1}'
+jq -c '.tie_decision="unchanged"' "$dir/original" >"$dir/rows"
+summary | jq -e '.tie_decisions=={below:0,active:2,changed:0}'
+for mode in 'null' '"invalid"' 'false';do
+    jq -c --argjson mode "$mode" '.tie_decision=if .id==3 then $mode else "changed" end' "$dir/original" >"$dir/rows"
+    if summary 2>"$dir/error";then exit 1;fi
+    grep -q "invalid tie decision coverage" "$dir/error"
+done
+mv "$dir/original" "$dir/rows"
+summary | jq -e 'has("tie_decisions")|not'
 jq '.target.replicas=2 | .agentx.points[0].xengine += [{idle:true}]' "$dir/receipt" >"$dir/partial"
 echo '{"prefill_only_us":0,"decode_only_us":0,"mixed_step_us":0,"step_ms":0,"prefill_steps":0,"decode_steps":0}' >"$dir/1.steps.json"
 scripts/phase-summary "$dir/partial" "$dir/rows" "$dir" | jq -e '.prefill_ms==12 and .mixed_ms==3'

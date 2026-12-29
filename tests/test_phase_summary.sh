@@ -29,6 +29,18 @@ done
 mv "$dir/original" "$dir/rows"
 summary | jq -e 'has("tie_decisions")|not'
 cp "$dir/0.steps.json" "$dir/original"
+cp "$dir/0.steps.json" "$dir/saved"
+jq '.first_token_splits=2|.first_schedule_wait_us=12000|.schedule_to_first_token_us=28000' "$dir/saved" >"$dir/0.steps.json"
+summary | jq -e '.first_token_splits==2 and .first_schedule_wait_mean_ms==6 and .schedule_to_first_token_mean_ms==14'
+for edit in 'del(.first_schedule_wait_us)' '.first_token_splits=1' '.schedule_to_first_token_us=-1' '.first_schedule_wait_us=0.5';do
+    jq "$edit" "$dir/0.steps.json" >"$dir/bad"
+    mv "$dir/0.steps.json" "$dir/valid"
+    mv "$dir/bad" "$dir/0.steps.json"
+    if summary 2>"$dir/error";then exit 1;fi
+    grep -q 'inconsistent first token timing coverage' "$dir/error"
+    mv "$dir/valid" "$dir/0.steps.json"
+done
+mv "$dir/saved" "$dir/0.steps.json"
 jq '.spec_mixed_staged=2 | .spec_mixed_decode_fallback=1' "$dir/original" >"$dir/0.steps.json"
 summary | jq -e '.spec_mixed_staged==2 and .spec_mixed_decode_fallback==1'
 for change in '.spec_mixed_staged=2' '.spec_mixed_staged=1|.spec_mixed_decode_fallback=-1'; do
@@ -39,6 +51,18 @@ done
 mv "$dir/original" "$dir/0.steps.json"
 jq '.target.replicas=2 | .agentx.points[0].xengine += [{idle:true}]' "$dir/receipt" >"$dir/partial"
 echo '{"prefill_only_us":0,"decode_only_us":0,"mixed_step_us":0,"step_ms":0,"prefill_steps":0,"decode_steps":0}' >"$dir/1.steps.json"
+cp "$dir/0.steps.json" "$dir/active"
+cp "$dir/1.steps.json" "$dir/idle"
+jq '.first_token_splits=2|.first_schedule_wait_us=300|.schedule_to_first_token_us=800' "$dir/active" >"$dir/0.steps.json"
+if scripts/phase-summary "$dir/partial" "$dir/rows" "$dir" 2>"$dir/error";then exit 1;fi
+grep -q 'inconsistent first token timing coverage' "$dir/error"
+jq '.first_token_splits=0|.first_schedule_wait_us=0|.schedule_to_first_token_us=0' "$dir/idle" >"$dir/1.steps.json"
+scripts/phase-summary "$dir/partial" "$dir/rows" "$dir" | jq -e '.first_token_splits==2 and .first_schedule_wait_mean_ms==0.15'
+jq '.first_token_splits=0|.first_schedule_wait_us=0|.schedule_to_first_token_us=1' "$dir/idle" >"$dir/1.steps.json"
+if scripts/phase-summary "$dir/partial" "$dir/rows" "$dir" 2>"$dir/error";then exit 1;fi
+grep -q 'inconsistent first token timing coverage' "$dir/error"
+mv "$dir/active" "$dir/0.steps.json"
+mv "$dir/idle" "$dir/1.steps.json"
 scripts/phase-summary "$dir/partial" "$dir/rows" "$dir" | jq -e '.prefill_ms==12 and .mixed_ms==3'
 for i in 0 1; do
     jq -c ".spec_mixed_staged=0 | .spec_mixed_decode_fallback=0" "$dir/$i.steps.json" >"$dir/counts"

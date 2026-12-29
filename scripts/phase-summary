@@ -20,6 +20,17 @@ def decisions:
                     changed:map(select(.=="changed"))|length}}
   else error("mixed or invalid tie decision coverage") end;
 def times: [.prefill_only_us,.decode_only_us,.mixed_step_us];
+def first_tokens($point):
+  if all(.[]; (has("first_token_splits") or has("first_schedule_wait_us") or has("schedule_to_first_token_us"))|not) then {}
+  elif all(.[]; (.first_token_splits|uint) and (.first_schedule_wait_us|uint) and
+      (.schedule_to_first_token_us|uint) and
+      (if .step_ms==0 then .first_token_splits==0 and .first_schedule_wait_us==0 and .schedule_to_first_token_us==0
+       else .first_token_splits>0 end)) and
+      (map(.first_token_splits)|map(select(.>0))|sort)==([$point.replica_requests[]]|sort) then
+    {first_token_splits:map(.first_token_splits)|add,
+     first_schedule_wait_mean_ms:((map(.first_schedule_wait_us)|add)/$point.total_turns/1000),
+     schedule_to_first_token_mean_ms:((map(.schedule_to_first_token_us)|add)/$point.total_turns/1000)}
+  else error("inconsistent first token timing coverage") end;
 def plans:
   if all(.[]; (has("spec_mixed_staged") or has("spec_mixed_decode_fallback"))|not) then {}
   elif all(.[]; (.spec_mixed_staged|uint) and (.spec_mixed_decode_fallback|uint)) then
@@ -56,4 +67,4 @@ then error("missing or inconsistent step durations") else . end |
  prefill_ms:(map(.prefill_only_us)|add/1000),decode_ms:(map(.decode_only_us)|add/1000),
  mixed_ms:(map(.mixed_step_us)|add/1000),output:$p.output_tok_s,
  cold:$p.ttft_cold_ms.p95,overall:$p.ttft_all_ms.p95,subagent:$p.ttft_subagent_ms.p95,
- warm:$p.ttft_warm_ms.p95,tpot:$p.tpot_ms.p95} + ($rows|decisions) + plans' "${steps[@]}"
+ warm:$p.ttft_warm_ms.p95,tpot:$p.tpot_ms.p95} + ($rows|decisions) + plans + first_tokens($p)' "${steps[@]}"

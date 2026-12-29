@@ -155,6 +155,12 @@ over the complete sweep. They do not capture every allocation. Pass NEW_DIR
 as the optional final argument of Evolith's starport-wave for interval checks.
 Keep raw sample directories private.
 
+When all replicas expose speculative mixed planning counters, phase-summary
+sums their interval deltas. `spec_mixed_staged` counts staged mixed plans and
+`spec_mixed_decode_fallback` counts plans that fell back to decode only.
+Neither counts rejected attempts or establishes worker completion. Older
+engines omit both fields. Partial coverage fails the summary.
+
 Entire speculative decoding or APC metric groups may be absent when disabled.
 A partial group or change in capabilities during a point fails collection.
 AgentX reports request counts by replica per point after successful observation
@@ -261,3 +267,13 @@ recover the request count. `changed` is a subset of active placements whose
 selected replica differed from the ordinary choice on the same snapshot.
 The summary rejects partial or unknown decision coverage. If every decision
 is missing or null, it preserves the historical summary format.
+
+### Speculative mixed-step experiments
+
+Use a sorted unique grid such as `"spec_mixed_grid":[2048,4096]` and add
+`"spec_mixed_tokens":4096` to the candidate. This value must fit the arm's
+step budget. The driver must apply `--spec-mixed-prefill` together with
+`--max-mixed-step-tokens 4096` on a compatible XEngine backend. For a control
+without this field ensure that speculative mixed prefill is disabled,
+including any backend defaults. Verify model quality separately. The setting
+describes the launch configuration and does not measure runtime activation.

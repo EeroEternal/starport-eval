@@ -63,3 +63,14 @@ for change in '.pressure_thresholds=[40,100]' '.pressure_thresholds=[50,40]' '.p
     if MARKER="$d/called" scripts/paired-agentx "$dir/out" 1,2 8 "$d/driver" "$d/invalid";then exit 1;fi
     test ! -e "$d/called"
 done
+jq '.spec_mixed_grid=[16,48]|.candidate.spec_mixed_tokens=48' "$d/config" >"$d/mixed"
+scripts/paired-agentx "$d/mixed-run" 1,2 8 "$d/driver" "$d/mixed"
+jq -e '.spec_mixed_grid==[16,48] and .runs[1].settings.spec_mixed_tokens==48' "$d/mixed-run/campaign.json"
+for change in '.spec_mixed_grid=[48,16]' '.spec_mixed_grid=[48,48]' '.spec_mixed_grid=[48,96]' \
+    '.control.spec_mixed_tokens=48' '.candidate.spec_mixed_tokens=24' '.candidate.spec_mixed_tokens=[48]' \
+    'del(.spec_mixed_grid)' '.candidate.spec_mixed_tokens=null'; do
+    jq "$change" "$d/mixed" >"$d/invalid"
+    dir=$(mktemp -d "$d/test.XXXXXX")
+    if MARKER="$d/called" scripts/paired-agentx "$dir/out" 1,2 8 "$d/driver" "$d/invalid";then exit 1;fi
+    test ! -e "$d/called"
+done

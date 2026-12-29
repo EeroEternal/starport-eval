@@ -28,6 +28,15 @@ for mode in 'null' '"invalid"' 'false';do
 done
 mv "$dir/original" "$dir/rows"
 summary | jq -e 'has("tie_decisions")|not'
+cp "$dir/0.steps.json" "$dir/original"
+jq '.spec_mixed_staged=2 | .spec_mixed_decode_fallback=1' "$dir/original" >"$dir/0.steps.json"
+summary | jq -e '.spec_mixed_staged==2 and .spec_mixed_decode_fallback==1'
+for change in '.spec_mixed_staged=2' '.spec_mixed_staged=1|.spec_mixed_decode_fallback=-1'; do
+    jq "$change" "$dir/original" >"$dir/0.steps.json"
+    if summary 2>"$dir/error"; then exit 1; fi
+    grep -q 'incomplete speculative mixed plan coverage' "$dir/error"
+done
+mv "$dir/original" "$dir/0.steps.json"
 jq '.target.replicas=2 | .agentx.points[0].xengine += [{idle:true}]' "$dir/receipt" >"$dir/partial"
 echo '{"prefill_only_us":0,"decode_only_us":0,"mixed_step_us":0,"step_ms":0,"prefill_steps":0,"decode_steps":0}' >"$dir/1.steps.json"
 scripts/phase-summary "$dir/partial" "$dir/rows" "$dir" | jq -e '.prefill_ms==12 and .mixed_ms==3'
